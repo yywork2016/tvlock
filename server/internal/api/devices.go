@@ -1,0 +1,265 @@
+package api
+
+import (
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"kidslock/server/internal/realtime"
+	"kidslock/server/internal/store"
+)
+
+func (h *Handler) deviceForFamily(c *gin.Context, id string) (*store.Device, error) {
+	device, err := h.st.Device(id)
+	if err != nil {
+		return nil, notFound("device not found")
+	}
+	if device.FamilyID == nil || *device.FamilyID != h.familyFromCtx(c) {
+		return nil, forbidden("device does not belong to this family")
+	}
+	return device, nil
+}
+
+func (h *Handler) listDevices(c *gin.Context) {
+	devices, err := h.st.DevicesByFamily(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	items := make([]gin.H, 0, len(devices))
+	for i := range devices {
+		d := &devices[i]
+		item := gin.H{"device": d, "online": h.hub.Online(d.ID)}
+		if st, err := h.st.State(d.ID); err == nil && st != nil {
+			item["state"] = st
+		}
+		items = append(items, item)
+	}
+	ok(c, gin.H{"items": items})
+}
+
+func (h *Handler) getDevice(c *gin.Context) {
+	device, err := h.deviceForFamily(c, c.Param("id"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	cfg, err := h.st.Config(device.ID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	resp := gin.H{
+		"device":         device,
+		"online":         h.hub.Online(device.ID),
+		"config":         h.configView(cfg),
+		"config_version": cfg.Version,
+	}
+	if st, err := h.st.State(device.ID); err == nil && st != nil {
+		resp["state"] = st
+		if st.ChildID != nil {
+			if usage, err := h.st.UsageToday(*st.ChildID); err == nil {
+				resp["today_usage"] = usage
+			}
+		}
+	}
+	children, err := h.st.ListChildren(h.familyFromCtx(c))
+	if err == nil {
+		resp["children"] = children
+	}
+	ok(c, resp)
+}
+
+func (h *Handler) deleteDevice(c *gin.Context) {
+	device, err := h.deviceForFamily(c, c.Param("id"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if err := h.st.UnbindDevice(device.ID); err != nil {
+		fail(c, err)
+		return
+	}
+	h.hub.Send(device.ID, realtime.Message{Type: "device.revoked", ServerTime: store.TS(store.Now())})
+	h.audit("parent", h.userFromCtx(c), "device.unbind", device.ID, nil, c.ClientIP())
+	ok(c, gin.H{"device_id": device.ID, "status": "unbound"})
+}
+
+func (h *Handler) getDeviceConfig(c *gin.Context) {
+	device, err := h.st.Device(c.Param("id"))
+	if err != nil {
+		fail(c, notFound("device not found"))
+		return
+	}
+	if deviceFromCtx, err := h.deviceFromCtx(c); err == nil && deviceFromCtx != nil {
+		if deviceFromCtx.ID != device.ID {
+			fail(c, forbidden("device token does not match device"))
+			return
+		}
+	} else if device.FamilyID == nil || *device.FamilyID != h.familyFromCtx(c) {
+		fail(c, forbidden("device does not belong to this family"))
+		return
+	}
+	cfg, err := h.st.Config(device.ID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, h.configView(cfg))
+}
+
+func (h *Handler) deviceConfig(c *gin.Context) {
+	device, err := h.deviceFromCtx(c)
+	if err != nil {
+		fail(c, unauthorized("device not found"))
+		return
+	}
+	cfg, err := h.st.Config(device.ID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, h.configView(cfg))
+}
+
+type configPatch struct {
+	UnlockMinutes     *int                `json:"unlock_minutes"`
+	DailyLimitMinutes *int                `json:"daily_limit_minutes"`
+	Subjects          *[]string           `json:"subjects"`
+	ShowTimer         *string             `json:"show_timer"`
+	ShowExplanation   *bool               `json:"show_explanation"`
+	WrongReview       *bool               `json:"wrong_review"`
+	Cooldown          *bool               `json:"cooldown"`
+	RequiredCorrect   *int                `json:"required_correct"`
+	WrongReduction    *bool               `json:"wrong_reduction"`
+	MasteryThreshold  *int                `json:"mastery_threshold"`
+	OfflineRules      *store.OfflineRules `json:"offline_rules"`
+	Penalty           *store.Penalty      `json:"penalty"`
+	PinnedQuestionID  *string             `json:"pinned_question_id"`
+}
+
+var allowedSubjects = map[string]bool{"math": true, "pinyin": true, "english": true, "poetry": true}
+
+func (h *Handler) putDeviceConfig(c *gin.Context) {
+	device, err := h.deviceForFamily(c, c.Param("id"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var patch configPatch
+	if err := c.ShouldBindJSON(&patch); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	cfg, err := h.st.Config(device.ID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+
+	if patch.UnlockMinutes != nil {
+		switch *patch.UnlockMinutes {
+		case 5, 10, 15, 20, 30:
+			cfg.UnlockMinutes = *patch.UnlockMinutes
+		default:
+			fail(c, badRequest("unlock_minutes must be one of 5/10/15/20/30"))
+			return
+		}
+	}
+	if patch.DailyLimitMinutes != nil {
+		switch *patch.DailyLimitMinutes {
+		case 0, 60, 90, 120:
+			cfg.DailyLimitMinutes = *patch.DailyLimitMinutes
+		default:
+			fail(c, badRequest("daily_limit_minutes must be one of 0/60/90/120"))
+			return
+		}
+	}
+	if patch.Subjects != nil {
+		if len(*patch.Subjects) == 0 {
+			fail(c, badRequest("subjects must not be empty"))
+			return
+		}
+		for _, s := range *patch.Subjects {
+			if !allowedSubjects[s] {
+				fail(c, badRequest("unknown subject: "+s))
+				return
+			}
+		}
+		cfg.Subjects = *patch.Subjects
+	}
+	if patch.ShowTimer != nil {
+		switch *patch.ShowTimer {
+		case "always", "final60", "hidden":
+			cfg.ShowTimer = *patch.ShowTimer
+		default:
+			fail(c, badRequest("show_timer must be always/final60/hidden"))
+			return
+		}
+	}
+	if patch.ShowExplanation != nil {
+		cfg.ShowExplanation = *patch.ShowExplanation
+	}
+	if patch.WrongReview != nil {
+		cfg.WrongReview = *patch.WrongReview
+	}
+	if patch.Cooldown != nil {
+		cfg.Cooldown = *patch.Cooldown
+	}
+	if patch.RequiredCorrect != nil {
+		if *patch.RequiredCorrect < 0 || *patch.RequiredCorrect > 3 {
+			fail(c, badRequest("required_correct must be 0-3"))
+			return
+		}
+		cfg.RequiredCorrect = *patch.RequiredCorrect
+	}
+	if patch.WrongReduction != nil {
+		cfg.WrongReduction = *patch.WrongReduction
+	}
+	if patch.MasteryThreshold != nil {
+		if *patch.MasteryThreshold < 1 || *patch.MasteryThreshold > 3 {
+			fail(c, badRequest("mastery_threshold must be 1-3"))
+			return
+		}
+		cfg.MasteryThreshold = *patch.MasteryThreshold
+	}
+	if patch.OfflineRules != nil {
+		rules := *patch.OfflineRules
+		if rules.DurationScale < 0 || rules.DurationScale > 1 || rules.MaxRoundsPerDay < 0 || rules.MaxRoundsPerDay > 10 {
+			fail(c, badRequest("invalid offline_rules"))
+			return
+		}
+		cfg.OfflineRules = rules
+	}
+	if patch.Penalty != nil {
+		p := *patch.Penalty
+		if p.MinutesPerWrong < 0 || p.MinutesPerWrong > 10 || p.MinMinutes < 0 || p.MinMinutes > 10 {
+			fail(c, badRequest("invalid penalty"))
+			return
+		}
+		cfg.Penalty = p
+	}
+	if patch.PinnedQuestionID != nil {
+		value := strings.TrimSpace(*patch.PinnedQuestionID)
+		if value != "" {
+			q, err := h.st.QuestionByID(value)
+			if err != nil || q.Status != "active" || (q.FamilyID != nil && *q.FamilyID != h.familyFromCtx(c)) {
+				fail(c, badRequest("pinned question not found"))
+				return
+			}
+		}
+		cfg.PinnedQuestionID = value
+	}
+
+	if err := h.st.SaveConfig(device.ID, cfg); err != nil {
+		fail(c, err)
+		return
+	}
+	h.hub.Send(device.ID, realtime.Message{
+		Type:       "config.updated",
+		Data:       gin.H{"version": cfg.Version, "config": h.configView(cfg)},
+		ServerTime: store.TS(store.Now()),
+	})
+	h.audit("parent", h.userFromCtx(c), "device.config.update", device.ID, patch, c.ClientIP())
+	ok(c, h.configView(cfg))
+}

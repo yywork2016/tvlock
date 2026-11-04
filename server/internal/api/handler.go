@@ -1,0 +1,117 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"kidslock/server/internal/config"
+	"kidslock/server/internal/quiz"
+	"kidslock/server/internal/realtime"
+	"kidslock/server/internal/store"
+	"kidslock/server/internal/webui"
+)
+
+type Handler struct {
+	st             *store.Store
+	cfg            config.Config
+	hub            *realtime.Hub
+	quiz           *quiz.Service
+	pairingLimiter *rateLimiter
+	adminAttempts  *loginGuard
+}
+
+func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
+	return &Handler{
+		st:             st,
+		cfg:            cfg,
+		hub:            hub,
+		quiz:           quiz.New(st),
+		pairingLimiter: newRateLimiter(time.Minute),
+		adminAttempts:  newLoginGuard(5, 5*time.Minute),
+	}
+}
+
+func (h *Handler) Router() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery(), RequestID())
+
+	r.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "ok"}) })
+	r.GET("/v1/health", func(c *gin.Context) {
+		ok(c, gin.H{"status": "ok", "server_time": store.TS(store.Now()), "api_version": "v1"})
+	})
+
+	// 运营后台静态页与 /v1/admin API 同源托管，单二进制部署。
+	r.GET("/", func(c *gin.Context) { c.Redirect(http.StatusFound, "/admin/") })
+	r.GET("/admin", func(c *gin.Context) { c.Redirect(http.StatusFound, "/admin/") })
+	r.StaticFS("/admin", http.FS(webui.FS()))
+
+	v1 := r.Group("/v1")
+	{
+		v1.POST("/auth/dev-login", h.devLogin)
+		v1.POST("/admin/login", h.adminLogin)
+
+		admin := v1.Group("/admin", h.AdminAuth())
+		{
+			admin.GET("/stats", h.adminStats)
+			admin.GET("/users", h.adminUsers)
+			admin.GET("/families", h.adminFamilies)
+			admin.GET("/devices", h.adminDevices)
+			admin.GET("/audits", h.adminAudits)
+			admin.GET("/questions", h.adminQuestions)
+			admin.POST("/questions", h.createQuestion)
+			admin.PUT("/questions/:id", h.updateQuestion)
+			admin.DELETE("/questions/:id", h.deleteQuestion)
+		}
+
+		v1.POST("/devices/pairing-tokens", h.pairingTokens)
+		v1.POST("/device/pairing-status", h.pairingStatus)
+		v1.GET("/devices/:id/config", h.AnyAuth(), h.getDeviceConfig)
+
+		parent := v1.Group("", h.ParentAuth())
+		{
+			parent.POST("/devices/pair", h.pairDevice)
+			parent.GET("/devices", h.listDevices)
+			parent.GET("/devices/:id", h.getDevice)
+			parent.DELETE("/devices/:id", h.deleteDevice)
+			parent.PUT("/devices/:id/config", h.putDeviceConfig)
+			parent.POST("/devices/:id/commands", h.createCommand)
+			parent.GET("/commands/:id", h.getCommand)
+		}
+
+		device := v1.Group("", h.DeviceAuth())
+		{
+			device.GET("/device/config", h.deviceConfig)
+			device.POST("/device/quiz/next", h.quizNext)
+			device.POST("/attempts", h.submitAttemptREST)
+			device.POST("/device/attempts/batch", h.submitAttemptBatch)
+			device.POST("/device/state", h.reportStateREST)
+			device.POST("/device/heartbeat", h.heartbeat)
+		}
+
+		v1.GET("/ws/device", h.wsDevice)
+	}
+
+	return r
+}
+
+func (h *Handler) audit(actorType, actorID, action, target string, payload any, ip string) {
+	payloadJSON := "null"
+	if payload != nil {
+		payloadJSON = mustJSON(payload)
+	}
+	_, _ = h.st.DB.Exec(`INSERT INTO audit_logs (id, actor_type, actor_id, action, target, payload_json, ip, created_at)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		randomID("aud"), actorType, actorID, action, target, payloadJSON, ip, store.TS(store.Now()))
+	return
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "null"
+	}
+	return string(b)
+}

@@ -1,0 +1,247 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type answerPayload struct {
+	CorrectIndex int `json:"correct_index"`
+}
+
+const questionColumns = `id, family_id, subject, grade, type, stem, options_json, answer_json, explanation, difficulty, source, status`
+
+const questionColumnsQ = `q.id, q.family_id, q.subject, q.grade, q.type, q.stem, q.options_json, q.answer_json, q.explanation, q.difficulty, q.source, q.status`
+
+func scanQuestion(row interface{ Scan(dest ...any) error }) (*Question, error) {
+	var q Question
+	var familyID sql.NullString
+	var optionsJSON, answerJSON, explanation, difficulty sql.NullString
+	if err := row.Scan(&q.ID, &familyID, &q.Subject, &q.Grade, &q.Type, &q.Stem, &optionsJSON, &answerJSON,
+		&explanation, &difficulty, &q.Source, &q.Status); err != nil {
+		return nil, err
+	}
+	q.FamilyID = ns(familyID)
+	q.Explanation = explanation.String
+	q.Difficulty = difficulty.String
+	_ = json.Unmarshal([]byte(optionsJSON.String), &q.Options)
+	var ans answerPayload
+	_ = json.Unmarshal([]byte(answerJSON.String), &ans)
+	q.CorrectIndex = ans.CorrectIndex
+	return &q, nil
+}
+
+func (s *Store) QuestionByID(id string) (*Question, error) {
+	row := s.DB.QueryRow(`SELECT `+questionColumns+` FROM questions WHERE id = ?`, id)
+	return scanQuestion(row)
+}
+
+// InScopeQuestions 返回「年级 ∩ 启用科目 ∩ 家庭可见」的候选题。
+func (s *Store) InScopeQuestions(grade int, subjects []string, familyID string) ([]Question, error) {
+	if len(subjects) == 0 {
+		return nil, nil
+	}
+	args := []any{grade}
+	placeholders := make([]string, 0, len(subjects))
+	for _, sub := range subjects {
+		placeholders = append(placeholders, "?")
+		args = append(args, sub)
+	}
+	args = append(args, familyID, familyID)
+	query := fmt.Sprintf(`SELECT %s FROM questions WHERE grade = ? AND status = 'active'
+		AND subject IN (%s) AND (family_id IS NULL OR family_id = ? OR family_id = ?)`,
+		questionColumns, strings.Join(placeholders, ","))
+	rows, err := s.DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Question
+	for rows.Next() {
+		q, err := scanQuestion(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *q)
+	}
+	return out, rows.Err()
+}
+
+// LastAnswered 返回孩子在给定时间窗内每题最近一次作答时间，用于同题冷却。
+func (s *Store) LastAnswered(childID string, since time.Time) (map[string]time.Time, error) {
+	rows, err := s.DB.Query(`SELECT question_id, MAX(answered_at) FROM attempts WHERE child_id = ? AND answered_at >= ? GROUP BY question_id`,
+		childID, TS(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	seen := map[string]time.Time{}
+	for rows.Next() {
+		var qid, at string
+		if err := rows.Scan(&qid, &at); err != nil {
+			return nil, err
+		}
+		if t, err := ParseTS(at); err == nil {
+			seen[qid] = t
+		}
+	}
+	return seen, rows.Err()
+}
+
+// DueWrongQuestion 按 R-03 取最早到期的错题（每轮最多回流 1 题）。
+func (s *Store) DueWrongQuestion(childID string, subjects []string, familyID string, now time.Time) (*Question, error) {
+	if len(subjects) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	args := []any{childID, TS(now)}
+	placeholders := make([]string, 0, len(subjects))
+	for _, sub := range subjects {
+		placeholders = append(placeholders, "?")
+		args = append(args, sub)
+	}
+	args = append(args, familyID, familyID)
+	query := fmt.Sprintf(`SELECT %s FROM wrong_questions w JOIN questions q ON q.id = w.question_id AND q.source = w.question_source
+		WHERE w.child_id = ? AND w.status = 'pending' AND w.next_review_at IS NOT NULL AND w.next_review_at <= ?
+		AND q.status = 'active' AND q.subject IN (%s) AND (q.family_id IS NULL OR q.family_id = ? OR q.family_id = ?)
+		ORDER BY w.next_review_at ASC LIMIT 1`, questionColumnsQ, strings.Join(placeholders, ","))
+	row := s.DB.QueryRow(query, args...)
+	return scanQuestion(row)
+}
+
+// InsertAttempt 幂等落库，并按 R-03 更新错题本状态机。
+func (s *Store) InsertAttempt(a Attempt, masteryThreshold int) (bool, *Attempt, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, nil, err
+	}
+	defer tx.Rollback()
+
+	if masteryThreshold <= 0 {
+		masteryThreshold = 2
+	}
+	now := TS(Now())
+	res, err := tx.Exec(`INSERT OR IGNORE INTO attempts (id, device_id, child_id, question_id, question_source,
+		answer_json, is_correct, duration_ms, answered_at, offline, client_attempt_id, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.DeviceID, a.ChildID, a.QuestionID, a.QuestionSource, mustJSON(map[string]int{"option_index": a.AnswerIndex}),
+		boolInt(a.IsCorrect), a.DurationMs, a.AnsweredAt, boolInt(a.Offline), a.ClientAttemptID, now)
+	if err != nil {
+		return false, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		var existing Attempt
+		err := tx.QueryRow(`SELECT id, device_id, child_id, question_id, question_source, is_correct, duration_ms,
+			answered_at, offline, client_attempt_id FROM attempts WHERE client_attempt_id = ?`, a.ClientAttemptID).
+			Scan(&existing.ID, &existing.DeviceID, &existing.ChildID, &existing.QuestionID, &existing.QuestionSource,
+				&existing.IsCorrect, &existing.DurationMs, &existing.AnsweredAt, &existing.Offline, &existing.ClientAttemptID)
+		if err != nil {
+			return false, nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return false, nil, err
+		}
+		return false, &existing, nil
+	}
+
+	answered, err := ParseTS(a.AnsweredAt)
+	if err != nil {
+		answered = Now()
+	}
+	if !a.IsCorrect {
+		next := TS(answered.Add(24 * time.Hour))
+		_, err = tx.Exec(`INSERT INTO wrong_questions (id, child_id, question_source, question_id, wrong_count,
+			correct_streak, last_wrong_at, last_seen_at, next_review_at, status)
+			VALUES (?,?,?,?,1,0,?,?,?,'pending')
+			ON CONFLICT(child_id, question_source, question_id) DO UPDATE SET
+				wrong_count = wrong_questions.wrong_count + 1,
+				correct_streak = 0,
+				last_wrong_at = excluded.last_wrong_at,
+				last_seen_at = excluded.last_seen_at,
+				next_review_at = excluded.next_review_at,
+				status = 'pending'`,
+			uuid.NewString(), a.ChildID, a.QuestionSource, a.QuestionID, TS(answered), TS(answered), next)
+		if err != nil {
+			return false, nil, err
+		}
+	} else {
+		var streak int
+		var status string
+		err := tx.QueryRow(`SELECT correct_streak, status FROM wrong_questions WHERE child_id = ? AND question_source = ? AND question_id = ?`,
+			a.ChildID, a.QuestionSource, a.QuestionID).Scan(&streak, &status)
+		if err == nil {
+			streak++
+			if streak >= masteryThreshold {
+				_, err = tx.Exec(`UPDATE wrong_questions SET correct_streak = ?, last_seen_at = ?, status = 'mastered', next_review_at = NULL
+					WHERE child_id = ? AND question_source = ? AND question_id = ?`,
+					streak, TS(answered), a.ChildID, a.QuestionSource, a.QuestionID)
+			} else {
+				next := TS(answered.Add(48 * time.Hour))
+				_, err = tx.Exec(`UPDATE wrong_questions SET correct_streak = ?, last_seen_at = ?, status = 'pending', next_review_at = ?
+					WHERE child_id = ? AND question_source = ? AND question_id = ?`,
+					streak, TS(answered), next, a.ChildID, a.QuestionSource, a.QuestionID)
+			}
+			if err != nil {
+				return false, nil, err
+			}
+		} else if err != sql.ErrNoRows {
+			return false, nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, nil, err
+	}
+	a.AnsweredAt = TS(answered)
+	return true, &a, nil
+}
+
+func (s *Store) WrongCount(childID string) (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(1) FROM wrong_questions WHERE child_id = ? AND status = 'pending'`, childID).Scan(&n)
+	return n, err
+}
+
+type Serve struct {
+	ID           string
+	DeviceID     string
+	ChildID      string
+	QuestionID   string
+	CorrectIndex int
+	ServedAt     string
+	ConsumedAt   *string
+}
+
+// CreateServe 记录本次下发的选项顺序，服务端判分必须回查这条记录。
+func (s *Store) CreateServe(deviceID, childID, questionID string, correctIndex int) (string, error) {
+	id := uuid.NewString()
+	_, err := s.DB.Exec(`INSERT INTO question_serves (id, device_id, child_id, question_id, correct_index, served_at)
+		VALUES (?,?,?,?,?,?)`, id, deviceID, childID, questionID, correctIndex, TS(Now()))
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *Store) Serve(id string) (*Serve, error) {
+	var serve Serve
+	var consumed sql.NullString
+	err := s.DB.QueryRow(`SELECT id, device_id, child_id, question_id, correct_index, served_at, consumed_at
+		FROM question_serves WHERE id = ?`, id).
+		Scan(&serve.ID, &serve.DeviceID, &serve.ChildID, &serve.QuestionID, &serve.CorrectIndex, &serve.ServedAt, &consumed)
+	if err != nil {
+		return nil, err
+	}
+	serve.ConsumedAt = ns(consumed)
+	return &serve, nil
+}
+
+func (s *Store) ConsumeServe(id string) {
+	_, _ = s.DB.Exec(`UPDATE question_serves SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL`, TS(Now()), id)
+}

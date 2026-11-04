@@ -13,6 +13,11 @@ captures/
 .workbuddy/
 .screenshots/
 
+# 服务端本地数据与构建产物
+server/data/
+server/bin/
+*.db
+
 # 系统文件
 Thumbs.db
 .DS_Store

@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>KidsLock 运营管理台</title>
+  <link rel="stylesheet" href="vendor/gridstack.min.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3.2 2.4-5.2 5.5-5.2S14.5 16.8 14.5 20"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.4c3 0 5 1.8 5 4.6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H19v16H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M4 18.2c0-.9.7-1.5 1.5-1.5H19"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.3 4.3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8 20 6v6c0 4.6-3.2 7.9-8 9.2-4.8-1.3-8-4.6-8-9.2V6z"/><circle cx="12" cy="10.5" r="2.4"/><path d="M12 12.6V16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24"><path d="M14 4H6v16h8"/><path d="M10 12h11M17 8.5 20.5 12 17 15.5"/></symbol>
+  </svg>
+
+  <div class="login-screen" id="loginScreen">
+    <div class="login-lines" aria-hidden="true"></div>
+    <div class="login-panel">
+      <div class="brand-lockup">
+        <span class="brand-mark"><svg class="ico"><use href="#i-shield"/></svg></span>
+        <div>
+          <p class="brand-kicker">KIDSLOCK / OPERATIONS</p>
+          <h1>运营管理台</h1>
+        </div>
+      </div>
+      <p class="login-note">管理家庭、设备与题库，掌握今日解锁与答题数据。</p>
+      <form id="loginForm" autocomplete="off">
+        <label class="field">
+          <span>账号</span>
+          <input id="loginUser" name="username" placeholder="admin" autocomplete="username" required>
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="loginPass" name="password" type="password" placeholder="••••••••" autocomplete="current-password" required>
+        </label>
+        <button class="btn btn-primary btn-block" id="loginBtn" type="submit">进入控制台</button>
+        <p class="form-hint">仅限授权运营人员 · 登录与操作会写入审计日志</p>
+      </form>
+    </div>
+    <footer class="login-foot">KidsLock Server · API v1</footer>
+  </div>
+
+  <div class="console" id="consoleScreen" hidden>
+    <aside class="rail">
+      <div class="rail-brand">
+        <span class="rail-logo">K</span>
+        <div>
+          <strong>KidsLock</strong>
+          <small>运营管理台</small>
+        </div>
+      </div>
+      <nav class="rail-nav" id="nav">
+        <button class="nav-item is-active" data-view="dashboard"><svg class="ico"><use href="#i-grid"/></svg><span>总览</span></button>
+        <button class="nav-item" data-view="users"><svg class="ico"><use href="#i-users"/></svg><span>用户</span></button>
+        <button class="nav-item" data-view="families"><svg class="ico"><use href="#i-home"/></svg><span>家庭</span></button>
+        <button class="nav-item" data-view="devices"><svg class="ico"><use href="#i-monitor"/></svg><span>设备</span></button>
+        <button class="nav-item" data-view="questions"><svg class="ico"><use href="#i-book"/></svg><span>题库</span></button>
+        <button class="nav-item" data-view="audits"><svg class="ico"><use href="#i-list"/></svg><span>审计日志</span></button>
+      </nav>
+      <div class="rail-foot">
+        <div class="who"><span class="who-dot"></span><span id="whoUser">admin</span></div>
+        <button class="btn btn-ghost btn-sm btn-block" id="logoutBtn"><svg class="ico"><use href="#i-exit"/></svg>退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="title-block">
+          <p class="page-kicker" id="pageKicker">OPERATIONS / OVERVIEW</p>
+          <h1 id="pageTitle">总览</h1>
+          <p class="page-sub" id="pageSub">家庭、设备与今日学习数据的整体视图</p>
+        </div>
+        <div class="topbar-right">
+          <div class="clock-chip">
+            <span class="clock-dot"></span>
+            <div>
+              <span id="serverClock">--:--:--</span>
+              <small>服务器时间</small>
+            </div>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="refreshBtn"><svg class="ico"><use href="#i-refresh"/></svg>刷新数据</button>
+        </div>
+      </header>
+
+      <section class="view" id="view-dashboard">
+        <div class="section-bar">
+          <span class="section-label">拖动卡片可调整总览布局，位置仅保存在本机浏览器</span>
+          <button class="btn btn-link" id="resetLayoutBtn">重置布局</button>
+        </div>
+        <div class="grid-stack" id="dashboardGrid">
+          <div class="grid-stack-item" gs-id="kpi-accounts" gs-x="0" gs-y="0" gs-w="3" gs-h="3">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">账户规模</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="kpi">
+                <strong class="kpi-value" id="statUsers">—</strong>
+                <span class="kpi-unit">位家长</span>
+              </div>
+              <div class="kpi-split">
+                <div><span>家庭</span><strong id="statFamilies">—</strong></div>
+                <div><span>孩子</span><strong id="statChildren">—</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-stack-item" gs-id="kpi-devices" gs-x="3" gs-y="0" gs-w="3" gs-h="3">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">设备绑定</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="kpi">
+                <strong class="kpi-value" id="statBound">—</strong>
+                <span class="kpi-unit">台已绑定</span>
+              </div>
+              <div class="kpi-split">
+                <div><span>设备总数</span><strong id="statDevicesTotal">—</strong></div>
+                <div><span>实时在线</span><strong class="online-text" id="statOnline">—</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-stack-item" gs-id="kpi-today" gs-x="6" gs-y="0" gs-w="3" gs-h="3">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">今日学习</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="kpi">
+                <strong class="kpi-value" id="statWatch">—</strong>
+                <span class="kpi-unit" id="statWatchUnit">分钟观看</span>
+              </div>
+              <div class="kpi-split">
+                <div><span>解锁次数</span><strong id="statUnlock">—</strong></div>
+                <div><span>答题正确率</span><strong id="statAccuracy">—</strong></div>
+              </div>
+              <div class="meter"><span id="accuracyBar" style="width:0%"></span></div>
+            </div>
+          </div>
+
+          <div class="grid-stack-item" gs-id="kpi-pending" gs-x="9" gs-y="0" gs-w="3" gs-h="3">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">待处理</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="kpi">
+                <strong class="kpi-value warn-text" id="statWrong">—</strong>
+                <span class="kpi-unit">道错题待复习</span>
+              </div>
+              <div class="kpi-split">
+                <div><span>待下发指令</span><strong id="statPendingCmd">—</strong></div>
+                <div><span>今日答题</span><strong id="statAttempts">—</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-stack-item" gs-id="recent-audits" gs-x="0" gs-y="3" gs-w="7" gs-h="4">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">最近操作</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="audit-feed" id="auditFeed">
+                <div class="feed-empty">正在加载操作记录…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-stack-item" gs-id="system-panel" gs-x="7" gs-y="3" gs-w="5" gs-h="4">
+            <div class="grid-stack-item-content card">
+              <div class="card-head">
+                <span class="eyebrow">系统状态</span>
+                <span class="drag-handle" title="拖动卡片">⠿</span>
+              </div>
+              <div class="sys-grid">
+                <div class="sys-row"><span>管理 API</span><strong class="ok-text" id="sysApi">在线</strong></div>
+                <div class="sys-row"><span>服务器时间</span><strong id="sysTime">—</strong></div>
+                <div class="sys-row"><span>数据日期</span><strong id="sysDate">—</strong></div>
+                <div class="sys-row"><span>在线设备</span><strong id="sysOnline">—</strong></div>
+              </div>
+              <div class="quick-row">
+                <button class="btn btn-ghost btn-sm" data-jump="questions">题库管理</button>
+                <button class="btn btn-ghost btn-sm" data-jump="audits">审计日志</button>
+              </div>
+              <p class="sys-note">单实例部署 · SQLite 存储 · WebSocket 指令通道</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-users" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="usersSearch" placeholder="搜索昵称或 openid" autocomplete="off">
+          </div>
+          <button class="btn btn-primary btn-sm" data-reload="users">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="toolbar-note">用户由家长端登录后自动创建</span>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>家长</th><th>OpenID</th><th>所属家庭</th><th>孩子</th><th>设备</th><th>状态</th><th>注册时间</th></tr></thead>
+            <tbody id="usersBody"></tbody>
+          </table>
+          <div class="table-state" id="usersState" hidden></div>
+        </div>
+        <div class="pager" id="usersPager"></div>
+      </section>
+
+      <section class="view" id="view-families" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="familiesSearch" placeholder="搜索家庭或家长昵称" autocomplete="off">
+          </div>
+          <button class="btn btn-primary btn-sm" data-reload="families">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="toolbar-note">一个家庭对应一位家长与多个孩子</span>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>家庭</th><th>家长</th><th>孩子数</th><th>设备数</th><th>家庭 ID</th><th>创建时间</th></tr></thead>
+            <tbody id="familiesBody"></tbody>
+          </table>
+          <div class="table-state" id="familiesState" hidden></div>
+        </div>
+        <div class="pager" id="familiesPager"></div>
+      </section>
+
+      <section class="view" id="view-devices" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="devicesSearch" placeholder="搜索设备名、型号、client_id 或家庭" autocomplete="off">
+          </div>
+          <button class="btn btn-primary btn-sm" data-reload="devices">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="toolbar-note">在线状态来自 WebSocket 长连接</span>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>设备</th><th>型号</th><th>所属家庭</th><th>在线</th><th>绑定状态</th><th>最近活跃</th><th>创建时间</th></tr></thead>
+            <tbody id="devicesBody"></tbody>
+          </table>
+          <div class="table-state" id="devicesState" hidden></div>
+        </div>
+        <div class="pager" id="devicesPager"></div>
+      </section>
+
+      <section class="view" id="view-questions" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="questionsSearch" placeholder="搜索题干或题目 ID" autocomplete="off">
+          </div>
+          <select id="questionsSubject" class="select">
+            <option value="">全部科目</option>
+            <option value="math">数学</option>
+            <option value="pinyin">拼音</option>
+            <option value="english">英语</option>
+            <option value="poetry">古诗</option>
+          </select>
+          <select id="questionsGrade" class="select">
+            <option value="">全部年级</option>
+            <option value="1">一年级</option>
+            <option value="2">二年级</option>
+            <option value="3">三年级</option>
+            <option value="4">四年级</option>
+            <option value="5">五年级</option>
+            <option value="6">六年级</option>
+          </select>
+          <select id="questionsStatus" class="select">
+            <option value="">全部状态</option>
+            <option value="active">启用</option>
+            <option value="inactive">停用</option>
+          </select>
+          <button class="btn btn-primary btn-sm" data-reload="questions">查询</button>
+          <span class="toolbar-spacer"></span>
+          <button class="btn btn-primary btn-sm" id="createQuestionBtn"><svg class="ico"><use href="#i-plus"/></svg>新建题目</button>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>题目</th><th>科目 / 年级</th><th>难度</th><th>状态</th><th>来源</th><th class="col-actions">操作</th></tr></thead>
+            <tbody id="questionsBody"></tbody>
+          </table>
+          <div class="table-state" id="questionsState" hidden></div>
+        </div>
+        <div class="pager" id="questionsPager"></div>
+      </section>
+
+      <section class="view" id="view-audits" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="auditsSearch" placeholder="搜索动作、操作者或目标" autocomplete="off">
+          </div>
+          <button class="btn btn-primary btn-sm" data-reload="audits">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="toolbar-note">按时间倒序，仅保留最近记录</span>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>目标</th><th>IP</th><th>详情</th></tr></thead>
+            <tbody id="auditsBody"></tbody>
+          </table>
+          <div class="table-state" id="auditsState" hidden></div>
+        </div>
+        <div class="pager" id="auditsPager"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal" id="questionModal" hidden>
+    <div class="modal-backdrop" data-close="questionModal"></div>
+    <form class="modal-card" id="questionForm">
+      <div class="modal-head">
+        <div>
+          <p class="page-kicker">QUESTION BANK</p>
+          <h2 id="questionModalTitle">新建题目</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close="questionModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="field"><span>科目</span>
+            <select id="qSubject" class="select" required>
+              <option value="math">数学</option>
+              <option value="pinyin">拼音</option>
+              <option value="english">英语</option>
+              <option value="poetry">古诗</option>
+            </select>
+          </label>
+          <label class="field"><span>年级</span>
+            <select id="qGrade" class="select" required>
+              <option value="1">一年级</option>
+              <option value="2">二年级</option>
+              <option value="3">三年级</option>
+              <option value="4">四年级</option>
+              <option value="5">五年级</option>
+              <option value="6">六年级</option>
+            </select>
+          </label>
+          <label class="field"><span>难度</span>
+            <select id="qDifficulty" class="select">
+              <option value="easy">简单</option>
+              <option value="normal" selected>普通</option>
+              <option value="hard">较难</option>
+            </select>
+          </label>
+          <label class="field"><span>状态</span>
+            <select id="qStatus" class="select">
+              <option value="active" selected>启用</option>
+              <option value="inactive">停用</option>
+            </select>
+          </label>
+        </div>
+        <label class="field"><span>题干</span>
+          <textarea id="qStem" rows="2" maxlength="200" placeholder="例如：3 + 5 = ?" required></textarea>
+        </label>
+        <div class="field">
+          <span>选项与正确答案</span>
+          <div class="options-list" id="qOptions"></div>
+          <div class="options-foot">
+            <button type="button" class="btn btn-ghost btn-sm" id="addOptionBtn"><svg class="ico"><use href="#i-plus"/></svg>添加选项</button>
+            <span class="form-hint">勾选正确答案，至少 2 个选项，最多 6 个</span>
+          </div>
+        </div>
+        <label class="field"><span>解析（可选）</span>
+          <textarea id="qExplanation" rows="2" maxlength="500" placeholder="向孩子解释为什么选这个答案"></textarea>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="questionModal">取消</button>
+        <button type="submit" class="btn btn-primary" id="questionSaveBtn">保存题目</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal" id="confirmModal" hidden>
+    <div class="modal-backdrop" data-close="confirmModal"></div>
+    <div class="modal-card modal-card--sm">
+      <div class="modal-head">
+        <h2 id="confirmTitle">确认操作</h2>
+      </div>
+      <div class="modal-body"><p id="confirmMessage" class="confirm-message"></p></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="confirmCancel">取消</button>
+        <button type="button" class="btn btn-primary" id="confirmOk">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="vendor/gridstack-all.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
