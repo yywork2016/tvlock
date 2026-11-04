@@ -1,0 +1,213 @@
+package com.kidslock.tv.core
+
+import android.content.Context
+import android.os.Environment
+import java.io.File
+import kotlin.math.max
+import kotlin.random.Random
+
+/**
+ * 出题引擎。
+ *
+ * 1) 数学口算按年级动态生成，不依赖题库；
+ * 2) 可选读取 /sdcard/Download/kidslock/*.txt 自定义题库（Android 11+ 建议放应用私有目录）；
+ * 3) 选项顺序每次随机；同一道题 24 小时内不重复。
+ */
+class QuizEngine(
+    private val context: Context,
+    private val config: ConfigStore
+) {
+
+    private var bank: List<QuizQuestion> = emptyList()
+    private var bankSignature: String = ""
+
+    fun refreshBank() {
+        val files = bankFiles()
+        val signature = files.joinToString("|") {
+            "${it.absolutePath}:${it.length()}:${it.lastModified()}"
+        }
+        if (signature == bankSignature) return
+        bankSignature = signature
+        bank = parseBank(files)
+    }
+
+    fun nextQuestion(child: ChildProfile, easy: Boolean = false): QuizQuestion {
+        refreshBank()
+        val seen = config.seenQuestions()
+        val now = System.currentTimeMillis()
+        val unseenBank = bank.filter { seen[it.id] == null || now - (seen[it.id] ?: 0L) > SEEN_WINDOW_MILLIS }
+
+        if (unseenBank.isNotEmpty() && Random.nextInt(100) < 50) {
+            return unseenBank.random()
+        }
+
+        val grade = if (easy) 1 else child.grade
+        repeat(8) {
+            val candidate = generateMath(grade)
+            val lastSeen = seen[candidate.id]
+            if (lastSeen == null || now - lastSeen > SEEN_WINDOW_MILLIS) return candidate
+        }
+        // 题目量不足时放宽冷却，优先保证锁屏不空转。
+        return unseenBank.randomOrNull() ?: generateMath(grade)
+    }
+
+    private fun bankFiles(): List<File> {
+        val directories = mutableListOf<File>()
+        context.getExternalFilesDir(null)?.let { directories += File(it, "kidslock") }
+        @Suppress("DEPRECATION")
+        directories += File(Environment.getExternalStorageDirectory(), "Download/kidslock")
+        return directories.flatMap { dir ->
+            dir.listFiles { file -> file.isFile && file.name.endsWith(".txt", ignoreCase = true) }
+                ?.toList()
+                ?: emptyList()
+        }
+    }
+
+    private fun parseBank(files: List<File>): List<QuizQuestion> {
+        val result = mutableListOf<QuizQuestion>()
+        for (file in files) {
+            runCatching {
+                var subject = Subject.CUSTOM
+                val answersBySubject = mutableMapOf<Subject, MutableList<String>>()
+                val parsed = mutableListOf<Triple<Subject, String, String>>()
+
+                file.forEachLine { rawLine ->
+                    val line = rawLine.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEachLine
+                    if (line.startsWith("[") && line.endsWith("]")) {
+                        subject = subjectOf(line.substring(1, line.length - 1))
+                        return@forEachLine
+                    }
+                    val separator = line.indexOf('|')
+                    if (separator <= 0) return@forEachLine
+                    val stem = line.substring(0, separator).trim()
+                    val answer = line.substring(separator + 1).trim()
+                    if (stem.isEmpty() || answer.isEmpty()) return@forEachLine
+
+                    parsed += Triple(subject, stem, answer)
+                    answersBySubject.getOrPut(subject) { mutableListOf() }.add(answer)
+                }
+
+                for ((itemSubject, stem, answer) in parsed) {
+                    val siblings = answersBySubject[itemSubject].orEmpty()
+                    val (options, correctIndex) = buildOptions(answer, siblings)
+                    result += QuizQuestion(
+                        id = "bank:${file.name}:${itemSubject.name}:${stem.hashCode()}",
+                        subject = itemSubject,
+                        stem = stem,
+                        options = options,
+                        correctIndex = correctIndex,
+                        explanation = "正确答案：$answer"
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    private fun subjectOf(section: String): Subject = when (section.lowercase()) {
+        "math" -> Subject.MATH
+        "pinyin" -> Subject.PINYIN
+        "english" -> Subject.ENGLISH
+        "poetry" -> Subject.POETRY
+        else -> Subject.CUSTOM
+    }
+
+    private fun generateMath(grade: Int): QuizQuestion {
+        val (stem, answer) = when (grade) {
+            1 -> addSub(20)
+            2 -> addSub(100)
+            3 -> if (Random.nextBoolean()) multiplyTable() else addSub(200)
+            4 -> if (Random.nextBoolean()) twoDigitByOneDigit() else addSub(600)
+            5 -> if (Random.nextBoolean()) twoDigitByTwoDigit() else divideExact()
+            else -> if (Random.nextBoolean()) twoDigitByTwoDigit() else divideExact()
+        }
+        val (options, correctIndex) = numericOptions(answer)
+        return QuizQuestion(
+            id = "math:g$grade:$stem",
+            subject = Subject.MATH,
+            stem = stem,
+            options = options,
+            correctIndex = correctIndex,
+            explanation = "正确答案：$answer"
+        )
+    }
+
+    private fun addSub(max: Int): Pair<String, Int> {
+        return if (Random.nextBoolean()) {
+            val a = Random.nextInt(1, max - 1)
+            val b = Random.nextInt(1, max - a + 1)
+            "$a + $b = ?" to (a + b)
+        } else {
+            val a = Random.nextInt(2, max + 1)
+            val b = Random.nextInt(1, a)
+            "$a - $b = ?" to (a - b)
+        }
+    }
+
+    private fun multiplyTable(): Pair<String, Int> {
+        val a = Random.nextInt(2, 10)
+        val b = Random.nextInt(2, 10)
+        return "$a × $b = ?" to (a * b)
+    }
+
+    private fun twoDigitByOneDigit(): Pair<String, Int> {
+        val a = Random.nextInt(10, 100)
+        val b = Random.nextInt(2, 10)
+        return "$a × $b = ?" to (a * b)
+    }
+
+    private fun twoDigitByTwoDigit(): Pair<String, Int> {
+        val a = Random.nextInt(10, 100)
+        val b = Random.nextInt(10, 100)
+        return "$a × $b = ?" to (a * b)
+    }
+
+    private fun divideExact(): Pair<String, Int> {
+        val divisor = Random.nextInt(2, 10)
+        val quotient = Random.nextInt(2, 13)
+        val dividend = divisor * quotient
+        return "$dividend ÷ $divisor = ?" to quotient
+    }
+
+    private fun numericOptions(answer: Int): Pair<List<String>, Int> {
+        val candidates = linkedSetOf<Int>()
+        listOf(1, -1, 2, -2, 3, -3, 5, -5, 10, -10, 11, 9).forEach { delta ->
+            val value = answer + delta
+            if (value >= 0 && value != answer) candidates += value
+        }
+        if (answer >= 2) candidates += answer / 2
+        candidates += answer * 2
+
+        val picks = candidates.shuffled(Random).take(3).toMutableList()
+        val correct = answer
+        val all = (picks + correct).shuffled(Random)
+        return all.map { it.toString() } to all.indexOf(correct)
+    }
+
+    private fun buildOptions(answer: String, siblings: List<String>): Pair<List<String>, Int> {
+        answer.toIntOrNull()?.let { numericAnswer ->
+            return numericOptions(numericAnswer)
+        }
+
+        val picks = siblings
+            .filter { it != answer }
+            .distinct()
+            .shuffled(Random)
+            .take(3)
+            .toMutableList()
+
+        val fallbacks = listOf("以上都不对", "不确定", "都不是")
+            .filter { it != answer && it !in picks }
+        while (picks.size < 3 && fallbacks.isNotEmpty()) {
+            picks += fallbacks.removeFirst()
+        }
+
+        val all = (picks + answer).shuffled(Random)
+        return all to max(0, all.indexOf(answer))
+    }
+
+    private companion object {
+        const val SEEN_WINDOW_MILLIS = 24 * 60 * 60 * 1000L
+    }
+}

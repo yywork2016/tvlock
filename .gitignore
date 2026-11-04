@@ -1,0 +1,17 @@
+# Android / Gradle 构建产物
+build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.iml
+captures/
+.idea/
+
+# 工具与会话临时目录
+.workbuddy/
+.screenshots/
+
+# 系统文件
+Thumbs.db
+.DS_Store

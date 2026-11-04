@@ -1,0 +1,54 @@
+package com.kidslock.tv.core
+
+import android.content.Context
+import android.os.SystemClock
+import com.kidslock.tv.service.LockOverlayService
+import com.kidslock.tv.session.SessionController
+
+/** 极简依赖容器，进程内单例，服务与界面共享同一份会话状态。 */
+object AppGraph {
+
+    lateinit var config: ConfigStore
+        private set
+    lateinit var quizEngine: QuizEngine
+        private set
+    lateinit var session: SessionController
+        private set
+
+    var service: LockOverlayService? = null
+    var lockActivityVisible: Boolean = false
+    var suppressReassertUntil: Long = 0L
+
+    private lateinit var appContext: Context
+
+    fun init(context: Context) {
+        if (this::config.isInitialized) return
+        appContext = context.applicationContext
+        config = ConfigStore(appContext)
+        quizEngine = QuizEngine(appContext, config)
+        session = SessionController(config, quizEngine)
+    }
+
+    /** 锁屏页被切走或息屏后，请求服务尽快重新盖回来。 */
+    fun requestReassert(reason: String, delayMillis: Long = 0L) {
+        if (isReassertSuppressed()) return
+        val running = service
+        if (running != null) {
+            running.requestReassert(reason, delayMillis)
+        } else if (this::config.isInitialized) {
+            LockOverlayService.start(appContext)
+        }
+    }
+
+    /** 家长主动打开系统设置页时，短暂暂停「重新覆盖」，避免把设置页盖掉。 */
+    fun suppressReassert(durationMillis: Long = 120_000L) {
+        suppressReassertUntil = SystemClock.elapsedRealtime() + durationMillis
+    }
+
+    fun clearReassertSuppression() {
+        suppressReassertUntil = 0L
+    }
+
+    fun isReassertSuppressed(): Boolean =
+        SystemClock.elapsedRealtime() < suppressReassertUntil
+}

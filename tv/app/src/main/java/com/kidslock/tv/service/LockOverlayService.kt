@@ -1,0 +1,395 @@
+package com.kidslock.tv.service
+
+import android.app.AppOpsManager
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.kidslock.tv.R
+import com.kidslock.tv.core.AppGraph
+import com.kidslock.tv.core.LockPhase
+import com.kidslock.tv.ui.LockActivity
+import java.util.Locale
+
+/**
+ * 前台守护服务：负责计时、休眠唤醒、锁屏页拉起与悬浮窗兜底。
+ *
+ * 注意：HOME 键无法被悬浮窗消费，本服务只保证「被切走后尽量 2 秒内重新覆盖」。
+ */
+class LockOverlayService : Service() {
+
+    companion object {
+        const val CHANNEL_ID = "kidslock_lock"
+        const val NOTIFICATION_ID = 1001
+        const val EXTRA_FROM_BOOT = "from_boot"
+
+        private const val TICK_INTERVAL_MILLIS = 500L
+        private const val REASSERT_THROTTLE_MILLIS = 2000L
+        private const val BLOCKER_FALLBACK_MILLIS = 3000L
+        private const val USAGE_POLL_EVERY_TICKS = 4
+        private const val REMAINING_MODE_LAST_MINUTE = 1
+        private const val REMAINING_MODE_NEVER = 2
+
+        fun start(context: Context, fromBoot: Boolean = false) {
+            val intent = Intent(context, LockOverlayService::class.java)
+                .putExtra(EXTRA_FROM_BOOT, fromBoot)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Throwable) {
+                // 后台限制下可能失败；若服务已在运行会走 onStartCommand 的幂等分支。
+                runCatching { context.startService(intent) }
+            }
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var windowManager: WindowManager? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private var chipView: TextView? = null
+    private var blockerView: View? = null
+
+    private var initialized = false
+    private var lastLaunchAttemptMillis = 0L
+    private var pendingAttemptAt = 0L
+    private var usagePollCounter = 0
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (!initialized) return
+            AppGraph.session.tick()
+            syncSurfaces()
+            pollForegroundApp()
+            mainHandler.postDelayed(this, TICK_INTERVAL_MILLIS)
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            requestReassert("screen_on", 500L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WindowManager::class.java)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification())
+        AppGraph.service = this
+
+        if (!initialized) {
+            initialized = true
+            val fromBoot = intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) ?: false
+            AppGraph.session.start(fromBoot)
+            acquireWakeLock()
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_ON),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            mainHandler.post(ticker)
+            syncSurfaces()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        WatchdogReceiver.schedule(this, 1000L)
+    }
+
+    override fun onDestroy() {
+        initialized = false
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(screenReceiver) }
+        removeChip()
+        removeBlocker()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        if (AppGraph.service === this) AppGraph.service = null
+        super.onDestroy()
+    }
+
+    /** 供 Activity 在 HOME/息屏/失焦时请求尽快重新覆盖。 */
+    fun requestReassert(reason: String, delayMillis: Long = 0L) {
+        mainHandler.postDelayed({
+            if (AppGraph.isReassertSuppressed()) return@postDelayed
+            if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return@postDelayed
+            pendingAttemptAt = SystemClock.elapsedRealtime()
+            launchLockActivity()
+        }, delayMillis)
+    }
+
+    private fun syncSurfaces() {
+        val ui = AppGraph.session.ui.value
+        if (ui.phase == LockPhase.UNLOCKED) {
+            removeBlocker()
+            updateChip(ui.remainingSeconds)
+            pendingAttemptAt = 0L
+        } else {
+            removeChip()
+            ensureLockSurface()
+        }
+    }
+
+    private fun ensureLockSurface() {
+        if (AppGraph.isReassertSuppressed()) {
+            removeBlocker()
+            return
+        }
+        if (AppGraph.lockActivityVisible) {
+            removeBlocker()
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLaunchAttemptMillis >= REASSERT_THROTTLE_MILLIS) {
+            lastLaunchAttemptMillis = now
+            pendingAttemptAt = now
+            launchLockActivity()
+        }
+
+        if (pendingAttemptAt > 0L && now - pendingAttemptAt >= BLOCKER_FALLBACK_MILLIS) {
+            pendingAttemptAt = 0L
+            showBlocker()
+        }
+    }
+
+    private fun launchLockActivity() {
+        val intent = Intent(this, LockActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Throwable) {
+            showBlocker()
+        }
+    }
+
+    private fun updateChip(remainingSeconds: Int) {
+        val mode = AppGraph.config.remainingMode
+        val shouldShow = when (mode) {
+            REMAINING_MODE_LAST_MINUTE -> remainingSeconds <= 60
+            REMAINING_MODE_NEVER -> false
+            else -> true
+        }
+        if (!shouldShow) {
+            removeChip()
+            return
+        }
+        if (!canDrawOverlays()) return
+        val manager = windowManager ?: return
+
+        val chip = chipView ?: TextView(this).apply {
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(28, 14, 28, 14)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(Color.parseColor("#CC0B1220"))
+                setStroke(2, Color.parseColor("#550E9F8A"))
+            }
+        }.also { view ->
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayWindowType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = 40
+                y = 40
+            }
+            runCatching { manager.addView(view, params) }
+            chipView = view
+        }
+
+        chip.text = formatDuration(remainingSeconds)
+        chip.setTextColor(
+            when {
+                remainingSeconds <= 10 -> Color.parseColor("#FF6B6B")
+                remainingSeconds <= 60 -> Color.parseColor("#E8A33D")
+                else -> Color.parseColor("#E7EEFA")
+            }
+        )
+    }
+
+    private fun removeChip() {
+        val chip = chipView ?: return
+        runCatching { windowManager?.removeView(chip) }
+        chipView = null
+    }
+
+    private fun showBlocker() {
+        if (!canDrawOverlays() || blockerView != null) return
+        val manager = windowManager ?: return
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#F2070C15"))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setOnClickListener { launchLockActivity() }
+            setOnKeyListener { _, _, _ ->
+                launchLockActivity()
+                true
+            }
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        column.addView(TextView(this).apply {
+            text = "电视已锁定"
+            textSize = 32f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#E7EEFA"))
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        column.addView(TextView(this).apply {
+            text = "按遥控器 OK 继续答题"
+            textSize = 18f
+            setTextColor(Color.parseColor("#93A1BA"))
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        root.addView(
+            column,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        runCatching { manager.addView(root, params) }
+        blockerView = root
+        root.requestFocus()
+    }
+
+    private fun removeBlocker() {
+        val view = blockerView ?: return
+        runCatching { windowManager?.removeView(view) }
+        blockerView = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun overlayWindowType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+    private fun canDrawOverlays(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
+
+    /** 有使用情况访问权限时，锁定态下前台不是本应用就立刻重新覆盖。 */
+    private fun pollForegroundApp() {
+        usagePollCounter += 1
+        if (usagePollCounter % USAGE_POLL_EVERY_TICKS != 0) return
+        if (!hasUsageAccess()) return
+        if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return
+
+        val manager = getSystemService(UsageStatsManager::class.java) ?: return
+        val now = System.currentTimeMillis()
+        val events = manager.queryEvents(now - 4000, now)
+        val event = UsageEvents.Event()
+        var foregroundPackage: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                foregroundPackage = event.packageName
+            }
+        }
+        if (foregroundPackage != null && foregroundPackage != packageName) {
+            requestReassert("foreground_$foregroundPackage")
+        }
+    }
+
+    private fun hasUsageAccess(): Boolean {
+        val appOps = getSystemService(AppOpsManager::class.java) ?: return false
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            packageName
+        )
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun acquireWakeLock() {
+        val powerManager = getSystemService(PowerManager::class.java) ?: return
+        wakeLock = powerManager
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KidsLock::guard")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    private fun buildNotification(): Notification {
+        val contentIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("锁屏小课堂")
+            .setContentText("锁屏守护运行中")
+            .setContentIntent(contentIntent)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    private fun formatDuration(totalSeconds: Int): String {
+        val seconds = maxOf(0, totalSeconds)
+        return String.format(Locale.CHINA, "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}

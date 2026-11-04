@@ -1,0 +1,480 @@
+package com.kidslock.tv.session
+
+import android.os.SystemClock
+import com.kidslock.tv.core.ChildProfile
+import com.kidslock.tv.core.Children
+import com.kidslock.tv.core.ConfigStore
+import com.kidslock.tv.core.FeedbackKind
+import com.kidslock.tv.core.LockPhase
+import com.kidslock.tv.core.PinHasher
+import com.kidslock.tv.core.QuizEngine
+import com.kidslock.tv.core.QuizQuestion
+import com.kidslock.tv.core.SessionUi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.max
+
+/** 家长 PIN 校验结果。 */
+sealed class PinResult {
+    data object Ok : PinResult()
+    data object NoPin : PinResult()
+    data class Wrong(val attemptsLeft: Int) : PinResult()
+    data class LockedOut(val secondsLeft: Int) : PinResult()
+}
+
+/**
+ * 锁屏会话状态机。
+ *
+ * 计时一律使用 SystemClock.elapsedRealtime()，避免孩子改系统时间绕过；
+ * 每日累计观看秒数按「孩子 + Asia/Shanghai 自然日」落本地。
+ */
+class SessionController(
+    private val config: ConfigStore,
+    private val quizEngine: QuizEngine
+) {
+
+    private val _ui = MutableStateFlow(SessionUi())
+    val ui: StateFlow<SessionUi> = _ui.asStateFlow()
+
+    private var phase: LockPhase = LockPhase.PAIRING
+    private var child: ChildProfile? = null
+    private var question: QuizQuestion? = null
+    private var notice: String? = null
+
+    private var streak = 0
+    private var wrongCount = 0
+    private var requiredCorrect = 1
+
+    private var feedback = FeedbackKind.NONE
+    private var feedbackAt = 0L
+    private var cooldownUntil = 0L
+    private var pendingUnlockAt = 0L
+    private var pendingNextAt = 0L
+
+    private var remainingSeconds = 0
+    private var sessionDurationSeconds = 600
+    private var unlockStartRealtime = 0L
+    private var unlockRemainingAtStart = 0
+    private var usageAccumMillis = 0L
+    private var lastUsageTick = 0L
+    private var lastPersistAt = 0L
+    private var dailyLimitBypassed = false
+    private var started = false
+
+    /**
+     * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
+     * fromBoot = false 时是冷启动，按 R-01 一律从锁定待答开始。
+     */
+    fun start(fromBoot: Boolean) {
+        if (started) return
+        started = true
+
+        child = Children.find(config.lastChildId) ?: Children.find(config.defaultChildId)
+
+        if (!config.setupDone) {
+            phase = LockPhase.PAIRING
+            publish()
+            return
+        }
+        if (config.parentPaused) {
+            phase = LockPhase.PARENT_PAUSED
+            publish()
+            return
+        }
+        if (child == null) {
+            if (Children.all.size <= 1) {
+                child = Children.all.firstOrNull()
+            } else {
+                phase = LockPhase.CHILD_SELECT
+                publish()
+                return
+            }
+        }
+
+        if (!fromBoot) {
+            beginRound()
+            return
+        }
+
+        val baseSeconds = config.baseMinutes * 60L
+        val shutdownGap = if (config.lastSeenWallMillis > 0L) {
+            System.currentTimeMillis() - config.lastSeenWallMillis
+        } else {
+            Long.MAX_VALUE
+        }
+        when {
+            config.locked -> beginRound()
+            config.remainingSeconds <= 0L -> beginRound()
+            shutdownGap > baseSeconds -> startUnlocked(baseSeconds.toInt())
+            else -> startUnlocked(config.remainingSeconds.toInt())
+        }
+    }
+
+    fun completeLocalSetup() {
+        config.setupDone = true
+        if (config.parentPaused) {
+            phase = LockPhase.PARENT_PAUSED
+            publish()
+            return
+        }
+        if (child == null) {
+            if (Children.all.size <= 1) {
+                child = Children.all.firstOrNull()
+            } else {
+                phase = LockPhase.CHILD_SELECT
+                publish()
+                return
+            }
+        }
+        beginRound()
+    }
+
+    fun chooseChild(childId: String) {
+        val profile = Children.find(childId) ?: return
+        child = profile
+        config.lastChildId = childId
+        if (config.defaultChildId == null) config.defaultChildId = childId
+        config.parentPaused = false
+        beginRound()
+    }
+
+    fun answer(optionIndex: Int) {
+        val current = question ?: return
+        if (phase != LockPhase.LOCKED || feedback != FeedbackKind.NONE) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < cooldownUntil) return
+
+        if (optionIndex == current.correctIndex) {
+            streak += 1
+            feedback = FeedbackKind.CORRECT
+            feedbackAt = now
+            if (streak >= requiredCorrectFor(child)) {
+                pendingUnlockAt = now + CORRECT_FEEDBACK_MS
+            } else {
+                pendingNextAt = now + CORRECT_FEEDBACK_MS
+            }
+        } else {
+            wrongCount += 1
+            streak = 0
+            feedback = FeedbackKind.WRONG
+            feedbackAt = now
+        }
+        publish()
+    }
+
+    fun dismissWrongFeedback() {
+        if (phase != LockPhase.LOCKED || feedback != FeedbackKind.WRONG) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - feedbackAt < WRONG_DISMISS_MS) return
+        moveToNextQuestion(now)
+        publish()
+    }
+
+    /** 由前台服务每 500ms 调用一次。 */
+    fun tick() {
+        val now = SystemClock.elapsedRealtime()
+        when (phase) {
+            LockPhase.UNLOCKED -> tickUnlocked(now)
+            LockPhase.LOCKED -> tickLocked(now)
+            else -> if (feedback != FeedbackKind.NONE) {
+                feedback = FeedbackKind.NONE
+                publish()
+            }
+        }
+    }
+
+    fun pauseProtection() {
+        config.parentPaused = true
+        config.locked = true
+        phase = LockPhase.PARENT_PAUSED
+        question = null
+        feedback = FeedbackKind.NONE
+        publish()
+    }
+
+    fun resumeProtection() {
+        config.parentPaused = false
+        beginRound()
+    }
+
+    /** 家长临时解锁（当日上限也一并放行），主要用于家长自己想看电视。 */
+    fun parentUnlock(minutes: Int = 10) {
+        config.parentPaused = false
+        dailyLimitBypassed = true
+        startUnlocked(max(60, minutes * 60), bypassDailyLimit = true)
+    }
+
+    fun resetSettings() {
+        config.resetDefaults()
+        publish()
+    }
+
+    fun verifyPin(pin: String): PinResult {
+        val verifier = config.pinVerifier ?: return PinResult.NoPin
+        val nowWall = System.currentTimeMillis()
+        if (config.pinLockUntil > nowWall) {
+            return PinResult.LockedOut(((config.pinLockUntil - nowWall) / 1000).toInt())
+        }
+        if (PinHasher.verify(pin, verifier)) {
+            config.pinFailCount = 0
+            config.pinLockUntil = 0L
+            return PinResult.Ok
+        }
+
+        val failures = config.pinFailCount + 1
+        if (failures >= MAX_PIN_ATTEMPTS) {
+            config.pinFailCount = 0
+            config.pinLockUntil = nowWall + PIN_LOCKOUT_MILLIS
+            return PinResult.LockedOut((PIN_LOCKOUT_MILLIS / 1000).toInt())
+        }
+        config.pinFailCount = failures
+        return PinResult.Wrong(MAX_PIN_ATTEMPTS - failures)
+    }
+
+    fun setPin(pin: String) {
+        config.pinVerifier = PinHasher.create(pin)
+        config.pinFailCount = 0
+        config.pinLockUntil = 0L
+    }
+
+    fun hasPin(): Boolean = !config.pinVerifier.isNullOrEmpty()
+
+    /** 从默认档案切到其他档案需要家长 PIN。 */
+    fun needsPinToSwitch(childId: String): Boolean {
+        val defaultId = config.defaultChildId ?: return false
+        return defaultId != childId
+    }
+
+    private fun beginRound() {
+        val childNow = child
+        wrongCount = 0
+        streak = 0
+        feedback = FeedbackKind.NONE
+        feedbackAt = 0L
+        cooldownUntil = 0L
+        pendingUnlockAt = 0L
+        pendingNextAt = 0L
+        usageAccumMillis = 0L
+        lastUsageTick = 0L
+        remainingSeconds = 0
+        sessionDurationSeconds = computeDurationSeconds(childNow)
+        dailyLimitBypassed = false
+        config.locked = true
+        config.remainingSeconds = 0L
+        config.lastSeenWallMillis = System.currentTimeMillis()
+        phase = LockPhase.LOCKED
+
+        if (config.parentPaused) {
+            phase = LockPhase.PARENT_PAUSED
+            question = null
+            publish()
+            return
+        }
+        if (childNow == null) {
+            phase = LockPhase.CHILD_SELECT
+            question = null
+            publish()
+            return
+        }
+        if (dailyLimitReached(childNow)) {
+            phase = LockPhase.TODAY_END
+            question = null
+            publish()
+            return
+        }
+
+        loadQuestion(childNow)
+        publish()
+    }
+
+    private fun startUnlocked(seconds: Int, bypassDailyLimit: Boolean = false) {
+        val childNow = child
+        if (!bypassDailyLimit && dailyLimitReached(childNow)) {
+            phase = LockPhase.TODAY_END
+            question = null
+            publish()
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        dailyLimitBypassed = bypassDailyLimit
+        phase = LockPhase.UNLOCKED
+        remainingSeconds = seconds
+        sessionDurationSeconds = seconds
+        unlockStartRealtime = now
+        unlockRemainingAtStart = seconds
+        lastUsageTick = now
+        usageAccumMillis = 0L
+        lastPersistAt = now
+        feedback = FeedbackKind.NONE
+        feedbackAt = 0L
+        pendingUnlockAt = 0L
+        pendingNextAt = 0L
+        config.locked = false
+        config.remainingSeconds = seconds.toLong()
+        config.lastSeenWallMillis = System.currentTimeMillis()
+        publish()
+    }
+
+    private fun tickLocked(now: Long) {
+        if (feedback == FeedbackKind.WRONG && now - feedbackAt >= WRONG_FEEDBACK_MILLIS) {
+            moveToNextQuestion(now)
+        }
+        if (pendingUnlockAt > 0L && now >= pendingUnlockAt) {
+            pendingUnlockAt = 0L
+            doUnlock()
+        } else if (pendingNextAt > 0L && now >= pendingNextAt) {
+            pendingNextAt = 0L
+            feedback = FeedbackKind.NONE
+            loadQuestion(child)
+        }
+        publish()
+    }
+
+    private fun tickUnlocked(now: Long) {
+        val childNow = child ?: return
+        val elapsedSeconds = ((now - unlockStartRealtime) / 1000).toInt()
+        remainingSeconds = max(0, unlockRemainingAtStart - elapsedSeconds)
+
+        accumulateUsage(now, childNow)
+
+        if (!dailyLimitBypassed && dailyLimitReached(childNow)) {
+            phase = LockPhase.TODAY_END
+            remainingSeconds = 0
+            config.locked = true
+            config.remainingSeconds = 0L
+            publish()
+            return
+        }
+
+        if (remainingSeconds <= 0) {
+            beginRound()
+            return
+        }
+
+        if (now - lastPersistAt >= PERSIST_INTERVAL_MILLIS) {
+            lastPersistAt = now
+            config.remainingSeconds = remainingSeconds.toLong()
+            config.lastSeenWallMillis = System.currentTimeMillis()
+        }
+        publish()
+    }
+
+    private fun doUnlock() {
+        val childNow = child ?: return
+        if (dailyLimitReached(childNow)) {
+            phase = LockPhase.TODAY_END
+            question = null
+            feedback = FeedbackKind.NONE
+            config.locked = true
+            publish()
+            return
+        }
+        startUnlocked(computeDurationSeconds(childNow))
+    }
+
+    private fun moveToNextQuestion(now: Long) {
+        feedback = FeedbackKind.NONE
+        feedbackAt = 0L
+        if (wrongCount >= 3 && config.cooldownEnabled) {
+            cooldownUntil = now + THINK_COOLDOWN_MILLIS
+        }
+        loadQuestion(child)
+    }
+
+    private fun accumulateUsage(now: Long, childNow: ChildProfile) {
+        if (lastUsageTick == 0L) {
+            lastUsageTick = now
+            return
+        }
+        val delta = now - lastUsageTick
+        if (delta <= 0L) return
+        lastUsageTick = now
+        usageAccumMillis += delta
+
+        val wholeSeconds = (usageAccumMillis / 1000L).toInt()
+        if (wholeSeconds > 0) {
+            usageAccumMillis -= wholeSeconds * 1000L
+            config.addUsageToday(childNow.id, wholeSeconds)
+        }
+    }
+
+    private fun loadQuestion(childNow: ChildProfile?) {
+        if (childNow == null) {
+            question = null
+            return
+        }
+        val easy = wrongCount >= EASY_MODE_WRONG_COUNT
+        val loaded = quizEngine.nextQuestion(childNow, easy)
+        question = loaded
+        notice = if (easy) "连续答错 8 次了，叫家长来帮一下吧" else null
+        config.markSeen(loaded.id)
+    }
+
+    private fun dailyLimitReached(childNow: ChildProfile?): Boolean {
+        if (childNow == null) return false
+        val limitMinutes = config.dailyLimitMinutes
+        if (limitMinutes <= 0) return false
+        return config.usageToday(childNow.id) >= limitMinutes * 60
+    }
+
+    private fun computeDurationSeconds(childNow: ChildProfile?): Int {
+        val base = max(MIN_DURATION_SECONDS, config.baseMinutes * 60)
+        if (childNow == null) return base
+        if (requiredCorrectFor(childNow) > 1) return base
+        if (!config.wrongReductionEnabled) return base
+        if (wrongCount < 2) return base
+        return max(MIN_DURATION_SECONDS, (config.baseMinutes - 2 * (wrongCount - 1)) * 60)
+    }
+
+    private fun requiredCorrectFor(childNow: ChildProfile?): Int {
+        val override = config.requiredCorrectOverride
+        if (override > 0) return override.coerceIn(1, 3)
+        if (childNow == null) return 1
+        return if (childNow.grade >= 3) 2 else 1
+    }
+
+    private fun publish() {
+        val now = SystemClock.elapsedRealtime()
+        val childNow = child
+        requiredCorrect = requiredCorrectFor(childNow)
+
+        val feedbackElapsed = if (feedback == FeedbackKind.NONE) 0L else now - feedbackAt
+        val durationNow = computeDurationSeconds(childNow)
+
+        _ui.value = SessionUi(
+            phase = phase,
+            child = childNow,
+            question = question,
+            notice = notice,
+            streak = streak,
+            requiredCorrect = requiredCorrect,
+            feedback = feedback,
+            feedbackSecondsLeft = if (feedback == FeedbackKind.NONE) 0 else {
+                max(0, ((WRONG_FEEDBACK_MILLIS - feedbackElapsed) / 1000L).toInt())
+            },
+            feedbackDismissible = feedback == FeedbackKind.WRONG &&
+                feedbackElapsed >= WRONG_DISMISS_MILLIS,
+            cooldownSeconds = max(0, ((cooldownUntil - now) / 1000L).toInt()),
+            remainingSeconds = remainingSeconds,
+            sessionDurationSeconds = if (phase == LockPhase.UNLOCKED) sessionDurationSeconds else durationNow,
+            rewardMinutes = max(2, durationNow / 60),
+            dailyUsedSeconds = childNow?.let { config.usageToday(it.id) } ?: 0,
+            dailyLimitSeconds = max(0, config.dailyLimitMinutes * 60),
+            parentPaused = config.parentPaused
+        )
+    }
+
+    private companion object {
+        const val CORRECT_FEEDBACK_MS = 1500L
+        const val WRONG_FEEDBACK_MILLIS = 5000L
+        const val WRONG_DISMISS_MS = 3000L
+        const val THINK_COOLDOWN_MILLIS = 5000L
+        const val PERSIST_INTERVAL_MILLIS = 10_000L
+        const val MIN_DURATION_SECONDS = 120
+        const val EASY_MODE_WRONG_COUNT = 8
+        const val MAX_PIN_ATTEMPTS = 5
+        const val PIN_LOCKOUT_MILLIS = 10 * 60 * 1000L
+    }
+}
