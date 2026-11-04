@@ -70,12 +70,12 @@ class LockOverlayService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
-    private var wakeLock: PowerManager.WakeLock? = null
 
     private var chipView: TextView? = null
     private var blockerView: View? = null
 
     private var initialized = false
+    private var screenOn = true
     private var lastLaunchAttemptMillis = 0L
     private var pendingAttemptAt = 0L
     private var usagePollCounter = 0
@@ -83,16 +83,30 @@ class LockOverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             if (!initialized) return
-            AppGraph.session.tick()
-            syncSurfaces()
-            pollForegroundApp()
+            // 熄屏（待机）期间既不倒计时也不累计用量，避免没人看电视还在扣时间。
+            if (screenOn) {
+                AppGraph.session.tick()
+                syncSurfaces()
+                pollForegroundApp()
+            }
             mainHandler.postDelayed(this, TICK_INTERVAL_MILLIS)
         }
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            requestReassert("screen_on", 500L)
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    AppGraph.session.setScreenOn(false)
+                }
+
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    AppGraph.session.setScreenOn(true)
+                    requestReassert("screen_on", 500L)
+                }
+            }
         }
     }
 
@@ -109,11 +123,17 @@ class LockOverlayService : Service() {
             initialized = true
             val fromBoot = intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) ?: false
             AppGraph.session.start(fromBoot)
-            acquireWakeLock()
+            // 看门狗可能在待机中拉起服务，此时收不到 SCREEN_OFF，只能主动查一次屏幕状态，
+            // 否则会把整段待机时间当成观看时长扣掉。
+            screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            if (!screenOn) AppGraph.session.setScreenOn(false)
             ContextCompat.registerReceiver(
                 this,
                 screenReceiver,
-                IntentFilter(Intent.ACTION_SCREEN_ON),
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                },
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             mainHandler.post(ticker)
@@ -135,8 +155,6 @@ class LockOverlayService : Service() {
         runCatching { unregisterReceiver(screenReceiver) }
         removeChip()
         removeBlocker()
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
         if (AppGraph.service === this) AppGraph.service = null
         super.onDestroy()
     }
@@ -358,16 +376,6 @@ class LockOverlayService : Service() {
             packageName
         )
         return mode == AppOpsManager.MODE_ALLOWED
-    }
-
-    private fun acquireWakeLock() {
-        val powerManager = getSystemService(PowerManager::class.java) ?: return
-        wakeLock = powerManager
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KidsLock::guard")
-            .apply {
-                setReferenceCounted(false)
-                acquire()
-            }
     }
 
     private fun buildNotification(): Notification {

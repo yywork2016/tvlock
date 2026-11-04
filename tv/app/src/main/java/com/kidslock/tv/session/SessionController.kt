@@ -61,6 +61,7 @@ class SessionController(
     private var lastPersistAt = 0L
     private var dailyLimitBypassed = false
     private var started = false
+    private var screenOffAt = 0L
 
     /**
      * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
@@ -181,6 +182,30 @@ class SessionController(
                 feedback = FeedbackKind.NONE
                 publish()
             }
+        }
+    }
+
+    /**
+     * 屏幕熄灭期间停止累计观看时长；亮起后把这段熄屏时间整体顺延掉，
+     * 避免电视待机时「没人看也在扣时间」。
+     */
+    fun setScreenOn(on: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!on) {
+            if (screenOffAt == 0L) screenOffAt = now
+            return
+        }
+        val offSince = screenOffAt
+        if (offSince == 0L) return
+        screenOffAt = 0L
+
+        val paused = (now - offSince).coerceAtLeast(0L)
+        if (phase == LockPhase.UNLOCKED) {
+            unlockStartRealtime += paused
+            lastUsageTick = now
+            usageAccumMillis = 0L
+            lastPersistAt = now
+            remainingSeconds = max(0, unlockRemainingAtStart - ((now - unlockStartRealtime) / 1000).toInt())
         }
     }
 
