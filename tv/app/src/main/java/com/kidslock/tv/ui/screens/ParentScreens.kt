@@ -220,7 +220,7 @@ fun ParentPanelScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                InfoBox("client_id", clientId, 12.sp, width = 300)
+                InfoBox("client_id", clientId, 12.sp, width = 300.dp)
                 InfoBox("悬浮窗权限", if (overlayGranted) "已开启" else "未开启", 16.sp)
             }
 

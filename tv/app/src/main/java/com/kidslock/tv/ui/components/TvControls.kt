@@ -1,6 +1,5 @@
 package com.kidslock.tv.ui.components
 
-import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -23,8 +22,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
@@ -58,10 +58,10 @@ fun FocusableSurface(
             .onKeyEvent { event ->
                 if (!enabled) return@onKeyEvent false
                 if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
-                val keyCode = event.nativeKeyEvent.keyCode
-                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-                    keyCode == KeyEvent.KEYCODE_ENTER ||
-                    keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                val key = event.key
+                if (key == Key.DirectionCenter ||
+                    key == Key.Enter ||
+                    key == Key.NumPadEnter
                 ) {
                     onClick()
                     true

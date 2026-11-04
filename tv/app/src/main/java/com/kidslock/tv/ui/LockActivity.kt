@@ -36,7 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.kidslock.tv.core.AppGraph
 import com.kidslock.tv.core.Children
 import com.kidslock.tv.core.LockPhase
-import com.kidslock.tv.core.PinResult
+import com.kidslock.tv.session.PinResult
 import com.kidslock.tv.service.LockOverlayService
 import com.kidslock.tv.ui.screens.ChildSelectScreen
 import com.kidslock.tv.ui.screens.ParentGateOverlay

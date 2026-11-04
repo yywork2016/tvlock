@@ -10,7 +10,7 @@ import kotlin.random.Random
  * 出题引擎。
  *
  * 1) 数学口算按年级动态生成，不依赖题库；
- * 2) 可选读取 /sdcard/Download/kidslock/*.txt 自定义题库（Android 11+ 建议放应用私有目录）；
+ * 2) 可选读取 Download/kidslock 目录下的 txt 自定义题库（Android 11+ 建议放应用私有目录）；
  * 3) 选项顺序每次随机；同一道题 24 小时内不重复。
  */
 class QuizEngine(
@@ -199,6 +199,7 @@ class QuizEngine(
 
         val fallbacks = listOf("以上都不对", "不确定", "都不是")
             .filter { it != answer && it !in picks }
+            .toMutableList()
         while (picks.size < 3 && fallbacks.isNotEmpty()) {
             picks += fallbacks.removeFirst()
         }

@@ -455,7 +455,7 @@ class SessionController(
                 max(0, ((WRONG_FEEDBACK_MILLIS - feedbackElapsed) / 1000L).toInt())
             },
             feedbackDismissible = feedback == FeedbackKind.WRONG &&
-                feedbackElapsed >= WRONG_DISMISS_MILLIS,
+                feedbackElapsed >= WRONG_DISMISS_MS,
             cooldownSeconds = max(0, ((cooldownUntil - now) / 1000L).toInt()),
             remainingSeconds = remainingSeconds,
             sessionDurationSeconds = if (phase == LockPhase.UNLOCKED) sessionDurationSeconds else durationNow,
