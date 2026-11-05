@@ -108,7 +108,10 @@ func (s *Store) PendingCommands(deviceID string, now time.Time) ([]Command, erro
 }
 
 func (s *Store) ExpireCommands(now time.Time) (int64, error) {
-	res, err := s.DB.Exec(`UPDATE commands SET status = 'expired' WHERE status = 'pending' AND expires_at <= ?`, TS(now))
+	// delivered 也必须过期：设备收到了但一直不回执（掉线、断电）时，
+	// 家长端会永远显示「已送达」，指令实际上永远不会执行。
+	res, err := s.DB.Exec(`UPDATE commands SET status = 'expired'
+		WHERE status IN ('pending', 'delivered') AND expires_at <= ?`, TS(now))
 	if err != nil {
 		return 0, err
 	}

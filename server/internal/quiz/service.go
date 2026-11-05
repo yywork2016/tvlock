@@ -34,6 +34,19 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		}
 	}
 
+	// 优先级 1.5：家长在错题本里点「下次必考」的题。
+	// 与优先级 1 的区别是：这一题是错题本里的题，标记存在 wrong_questions.pinned。
+	if cfg.WrongReview {
+		q, err := s.st.PinnedWrongQuestion(child.ID, cfg.Subjects, familyID)
+		if err == nil {
+			s.st.ClearWrongPinned(child.ID, q.ID)
+			return shuffle(q), nil
+		}
+		if err != sql.ErrNoRows {
+			return nil, err
+		}
+	}
+
 	// 优先级 2：到期错题，每轮最多 1 题。
 	if cfg.WrongReview {
 		q, err := s.st.DueWrongQuestion(child.ID, cfg.Subjects, familyID, now)

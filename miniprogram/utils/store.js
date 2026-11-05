@@ -39,6 +39,23 @@ const REMOTE_METHODS = [
   'getSubscription',
 ];
 
+// 只读方法遇到 40302 时只向上抛错，不弹升级弹窗。
+// 首页每 20–45 秒会拉一次报表，如果读接口也弹模态，开启门禁后会变成骚扰。
+const SILENT_UPGRADE_METHODS = [
+  'getDevices',
+  'getDevice',
+  'getConfig',
+  'listChildren',
+  'listQuestions',
+  'listWrongQuestions',
+  'todayReport',
+  'recentAttempts',
+  'getSubscription',
+  'getPin',
+  'listCommands',
+  'getCommand',
+];
+
 let connection = Object.assign({}, DEFAULT_CONNECTION);
 let session = null;
 let ready = false;
@@ -183,7 +200,7 @@ function call(name) {
   init();
   if (!isDemo() && REMOTE_METHODS.indexOf(name) >= 0) {
     return api[name].apply(api, args).catch(error => {
-      if (error && error.code === 'UPGRADE_REQUIRED') {
+      if (error && error.code === 'UPGRADE_REQUIRED' && SILENT_UPGRADE_METHODS.indexOf(name) < 0) {
         const data = error.serverData || {};
         showUpgrade(data.feature_name || '该功能');
       }

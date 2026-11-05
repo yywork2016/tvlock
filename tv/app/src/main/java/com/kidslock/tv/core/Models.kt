@@ -20,7 +20,7 @@ enum class Subject(val label: String) {
     }
 }
 
-/** 孩子档案。M0 只内置本地示例档案，后续由家长端下发。 */
+/** 孩子档案。绑定后由家长端下发真实档案，未绑定时才用内置示例。 */
 data class ChildProfile(
     val id: String,
     val name: String,
@@ -28,10 +28,30 @@ data class ChildProfile(
 )
 
 object Children {
-    val all: List<ChildProfile> = listOf(
+    /** 未绑定 / 拉取失败时的兜底档案，保证本地也能完整跑通答题解锁。 */
+    private val fallback: List<ChildProfile> = listOf(
         ChildProfile("child_ming", "小明", 3),
         ChildProfile("child_lan", "小兰", 1)
     )
+
+    @Volatile
+    private var remote: List<ChildProfile>? = null
+
+    /** 服务端下发过就用真实档案；否则退回本地示例。 */
+    val all: List<ChildProfile>
+        get() = remote ?: fallback
+
+    /** 是否已使用服务端下发的真实档案。 */
+    val isRemote: Boolean
+        get() = remote != null
+
+    fun replace(list: List<ChildProfile>) {
+        remote = if (list.isEmpty()) null else list
+    }
+
+    fun clear() {
+        remote = null
+    }
 
     fun find(id: String?): ChildProfile? = all.firstOrNull { it.id == id }
 }

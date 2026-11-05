@@ -55,7 +55,17 @@ data class DeviceConfig(
     val offlineMaxRoundsPerDay: Int,
     val plan: String,
     val version: Int,
-    val updatedAt: String
+    val updatedAt: String,
+    /** 家长端维护的真实孩子档案；绑定后以它为准，取题与上报都要带 child_id。 */
+    val children: List<RemoteChild>,
+    val defaultChildId: String
+)
+
+/** 服务端下发的孩子档案（只保留电视端需要的字段）。 */
+data class RemoteChild(
+    val id: String,
+    val name: String,
+    val grade: Int
 )
 
 /** 服务端下发的题目；答案下标随每次 shuffle 变化，不能缓存复用。 */
@@ -225,6 +235,13 @@ class ApiClient(private val config: ConfigStore) {
         val entitlements = data.optJSONObject("entitlements") ?: JSONObject()
         val subjectsArray = data.optJSONArray("subjects") ?: JSONArray()
         val subjects = (0 until subjectsArray.length()).map { subjectsArray.optString(it) }
+        val childrenArray = data.optJSONArray("children") ?: JSONArray()
+        val children = (0 until childrenArray.length()).mapNotNull { index ->
+            val item = childrenArray.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optString("id")
+            if (id.isEmpty()) null
+            else RemoteChild(id = id, name = item.optString("name"), grade = item.optInt("grade"))
+        }
         return DeviceConfig(
             unlockMinutes = data.optInt("unlock_minutes", 10),
             dailyLimitMinutes = data.optInt("daily_limit_minutes", 60),
@@ -242,7 +259,9 @@ class ApiClient(private val config: ConfigStore) {
             offlineMaxRoundsPerDay = offline.optInt("max_rounds_per_day", 3).coerceIn(1, 20),
             plan = entitlements.optString("plan", "free"),
             version = data.optInt("version"),
-            updatedAt = data.optString("updated_at")
+            updatedAt = data.optString("updated_at"),
+            children = children,
+            defaultChildId = data.optString("default_child_id")
         )
     }
 
@@ -310,14 +329,18 @@ class ApiClient(private val config: ConfigStore) {
         phase: String,
         remainingSeconds: Int,
         dailyUsedSeconds: Int,
-        sessionStartedAt: String
+        sessionStartedAt: String,
+        childId: String = "",
+        offline: Boolean = false
     ) {
         val body = JSONObject()
             .put("phase", phase)
+            .put("child_id", childId)
             .put("remaining_seconds", remainingSeconds)
             .put("daily_used_seconds", dailyUsedSeconds)
             .put("session_started_at", sessionStartedAt)
             .put("source", "app")
+            .put("offline", offline)
         call("POST", "/v1/device/state", body, auth = true)
     }
 

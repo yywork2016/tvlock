@@ -135,15 +135,41 @@ Page({
   async save() {
     const type = this.data.typeChips.find(item => item.on);
     const difficulty = this.data.difficultyChips.find(item => item.on);
-    const options = this.data.optionRows.map(item => String(item.text).trim()).filter(item => item);
+
+    // 空选项会被剔除，correct_index 必须跟着重排。
+    // 否则「A 空 / B 正确 / C 空」会保存成 options=[B] 但 correct_index=1，
+    // 出题时正确答案指向不存在的项。
+    const options = [];
+    let correctIndex = -1;
+    this.data.optionRows.forEach(row => {
+      const text = String(row.text).trim();
+      if (!text) return;
+      if (row.index === this.data.correctIndex) correctIndex = options.length;
+      options.push(text);
+    });
+
+    const stem = String(this.data.stem || '').trim();
+    if (!stem) {
+      this.setData({ error: '请填写题干' });
+      return;
+    }
+    if (options.length < 2) {
+      this.setData({ error: '至少填写 2 个选项' });
+      return;
+    }
+    if (correctIndex < 0) {
+      this.setData({ error: '请选择一个非空的正确答案' });
+      return;
+    }
+
     const payload = {
       id: this.data.id || '',
       subject: SUBJECTS[this.data.subjectIndex].key,
       grade: GRADES[this.data.gradeIndex].value,
       type: type ? type.value : 'choice',
-      stem: this.data.stem,
+      stem,
       options,
-      correct_index: this.data.correctIndex,
+      correct_index: correctIndex,
       explanation: this.data.explanation,
       difficulty: difficulty ? difficulty.value : 'normal',
       status: this.data.status,

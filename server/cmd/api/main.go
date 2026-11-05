@@ -14,6 +14,17 @@ import (
 func main() {
 	cfg := config.Load()
 
+	// 在打开数据库之前就拒绝默认口令启动：否则进程会先建库/迁移再退出，
+	// 线上还可能因为「重启即失败」而反复拉起一个半初始化实例。
+	if cfg.AdminDefaultCred && !cfg.AllowDefaultAdmin {
+		// 默认口令等于没有口令：后台能改规则、看孩子数据、解绑设备。
+		log.Fatalf("admin credentials are still the defaults (%s/%s); set KIDSLOCK_ADMIN_USER and KIDSLOCK_ADMIN_PASSWORD, or set KIDSLOCK_ALLOW_DEFAULT_ADMIN=true for local development",
+			cfg.AdminUser, cfg.AdminPassword)
+	}
+	if cfg.AdminDefaultCred {
+		log.Printf("WARNING: admin credentials use dev defaults (%s/%s); this must never reach a public server", cfg.AdminUser, cfg.AdminPassword)
+	}
+
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("open store: %v", err)
@@ -35,6 +46,7 @@ func main() {
 				log.Printf("expired %d commands", n)
 			}
 			st.ExpireIssuedTokens()
+			st.ExpirePairings()
 		}
 	}()
 
@@ -45,9 +57,6 @@ func main() {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       90 * time.Second,
-	}
-	if cfg.AdminDefaultCred {
-		log.Printf("WARNING: admin credentials use dev defaults (%s/%s), set KIDSLOCK_ADMIN_USER / KIDSLOCK_ADMIN_PASSWORD before deployment", cfg.AdminUser, cfg.AdminPassword)
 	}
 	if cfg.JWTSecretGenerated {
 		log.Printf("WARNING: KIDSLOCK_JWT_SECRET is not set; using a random per-process secret (all tokens invalidate on restart)")

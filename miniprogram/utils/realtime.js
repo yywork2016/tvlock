@@ -82,8 +82,9 @@ function open() {
     return;
   }
   const url = base + '/v1/ws/parent?token=' + encodeURIComponent(token);
+  let socketTask = null;
   try {
-    task = wx.connectSocket({
+    socketTask = wx.connectSocket({
       url,
       header: { Authorization: 'Bearer ' + token },
       fail: () => scheduleRetry(),
@@ -92,15 +93,24 @@ function open() {
     scheduleRetry();
     return;
   }
-  task.onOpen(() => {
+  task = socketTask;
+
+  // 所有回调都绑定到这条连接本身：旧连接延迟触发的 onClose 不能把
+  // 已经建立的新连接置空，否则会多开一条连接并反复抖动。
+  socketTask.onOpen(() => {
+    if (task !== socketTask) return;
     retryDelay = 2000;
     startPing();
   });
-  task.onMessage(res => handleMessage(res.data));
-  task.onError(() => {
+  socketTask.onMessage(res => {
+    if (task !== socketTask) return;
+    handleMessage(res.data);
+  });
+  socketTask.onError(() => {
     // onClose 紧随其后，统一在那里重连
   });
-  task.onClose(() => {
+  socketTask.onClose(() => {
+    if (task !== socketTask) return;
     task = null;
     stopPing();
     scheduleRetry();

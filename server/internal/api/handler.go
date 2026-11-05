@@ -38,6 +38,10 @@ func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
 
 func (h *Handler) Router() *gin.Engine {
 	r := gin.New()
+	// 不信任任何代理头：否则任何人都能伪造 X-Forwarded-For 绕过 IP 限流
+	// （配对码爆破、admin 登录爆破都靠 IP 维度兜底）。
+	// 部署在 Nginx 之后时，再按实际反代地址显式 SetTrustedProxies。
+	_ = r.SetTrustedProxies(nil)
 	r.Use(SafeLogger(), gin.Recovery(), RequestID())
 
 	r.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "ok"}) })

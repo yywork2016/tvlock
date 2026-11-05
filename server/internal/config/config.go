@@ -22,8 +22,10 @@ type Config struct {
 	AdminUser          string
 	AdminPassword      string
 	AdminDefaultCred   bool
-	WxAppID            string
-	WxAppSecret        string
+	// AllowDefaultAdmin 允许在仍使用默认口令时继续启动，仅限本地开发。
+	AllowDefaultAdmin bool
+	WxAppID           string
+	WxAppSecret       string
 	// DevLoginEnabled 默认关闭：dev-login 接受任意 openid，只能用于本地联调。
 	DevLoginEnabled bool
 	// ExposeAnswer 默认关闭：开启后 quiz/next 会明文下发正确答案下标，仅供旧版 TV 兼容。
@@ -51,6 +53,7 @@ func Load() Config {
 		AdminUser:           adminUser,
 		AdminPassword:       adminPassword,
 		AdminDefaultCred:    !userSet || !passSet,
+		AllowDefaultAdmin:   envBool("KIDSLOCK_ALLOW_DEFAULT_ADMIN", false),
 		WxAppID:             env("KIDSLOCK_WX_APPID", ""),
 		WxAppSecret:         env("KIDSLOCK_WX_APPSECRET", ""),
 		DevLoginEnabled:     envBool("KIDSLOCK_DEV_LOGIN", false),

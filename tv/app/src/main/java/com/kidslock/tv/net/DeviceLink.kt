@@ -3,6 +3,7 @@ package com.kidslock.tv.net
 import android.os.Handler
 import android.os.Looper
 import com.kidslock.tv.core.AppGraph
+import com.kidslock.tv.core.ChildProfile
 import com.kidslock.tv.core.Children
 import com.kidslock.tv.core.ConfigStore
 import com.kidslock.tv.core.LockPhase
@@ -211,6 +212,16 @@ class DeviceLink(
             config.offlineDurationScale = remote.offlineDurationScale.toFloat()
             config.offlineMaxRoundsPerDay = remote.offlineMaxRoundsPerDay
             config.configVersion = remote.version
+
+            // 真实孩子档案：绑定后必须用家长端维护的 ID 取题与上报，
+            // 否则所有数据都会串到本地演示档案上。
+            if (remote.children.isNotEmpty()) {
+                Children.replace(remote.children.map { ChildProfile(it.id, it.name, it.grade) })
+            }
+            if (remote.defaultChildId.isNotEmpty()) {
+                config.defaultChildId = remote.defaultChildId
+            }
+            mainHandler.post { AppGraph.session.onChildrenUpdated() }
         } catch (e: Exception) {
             // 配置拉不到时用本地设置继续工作，不阻塞锁屏。
             update(LinkStatus.BOUND, bound = true, message = "配置暂未同步：${shortError(e)}")
@@ -224,6 +235,10 @@ class DeviceLink(
                 delay(HEARTBEAT_INTERVAL)
                 try {
                     val beat = api.heartbeat()
+                    // 心跳成功即在线：状态机据此恢复正常时长与轮次规则。
+                    AppGraph.session.offlineMode = false
+                    // 用服务端时间校准本地时钟，防止改系统日期刷每日额度 / 解 PIN 锁定。
+                    config.syncServerClock(beat.serverTime)
                     if (beat.configVersion != config.configVersion) syncConfig()
                     reportCurrentState()
                     remoteQuiz.flush()
@@ -241,9 +256,11 @@ class DeviceLink(
                         }
                         return@launch
                     }
-                    // 其余网络错误静默重试。
+                    // 服务端可达但返回错误：网络本身是通的，按在线处理。
+                    AppGraph.session.offlineMode = false
                 } catch (e: Exception) {
-                    // 断网是常态，静默重试；恢复联网后 flush 会补传积压。
+                    // 断网：切到离线规则（折减时长 + 每日轮次上限）。
+                    AppGraph.session.offlineMode = true
                 }
             }
         }
@@ -258,12 +275,24 @@ class DeviceLink(
             LockPhase.PARENT_PAUSED -> "paused"
             LockPhase.PAIRING, LockPhase.CHILD_SELECT -> "idle"
         }
+        // 断网期间的解锁按离线计：服务端据此累加 offline_unlock_count，
+        // 并走离线规则（折减时长、限制每日轮次）。
+        val offline = isOffline()
         api.reportState(
             phase = phase,
             remainingSeconds = ui.remainingSeconds,
             dailyUsedSeconds = ui.dailyUsedSeconds,
-            sessionStartedAt = ApiClient.nowServerTs()
+            sessionStartedAt = ApiClient.nowServerTs(),
+            childId = AppGraph.session.currentChildId(),
+            offline = offline
         )
+    }
+
+    /** 还在连、连接失败或压根未配置，都算离线。 */
+    private fun isOffline(): Boolean = when (state.value.status) {
+        LinkStatus.BOUND -> false
+        LinkStatus.CONNECTING, LinkStatus.WAITING -> true
+        LinkStatus.UNCONFIGURED, LinkStatus.ERROR -> true
     }
 
     private fun connectWebSocket() {
@@ -313,7 +342,8 @@ class DeviceLink(
                 "lock" -> { session.pauseProtection(); "ok" }
                 "release_parent_lock" -> { session.resumeProtection(); "ok" }
                 "end_temp_unlock" -> { session.interruptWatching(); "ok" }
-                "verify" -> { session.interruptWatching(); "ok" }
+                // 抽查 = 插一题 + 暂停计时，答对恢复原剩余；不能走 interruptWatching 清零。
+                "verify" -> { session.beginParentVerify(); "ok" }
                 "temp_unlock" -> { session.parentUnlock(minutes); "ok" }
                 "switch_child" -> {
                     if (Children.find(childId) != null) { session.chooseChild(childId); "ok" }

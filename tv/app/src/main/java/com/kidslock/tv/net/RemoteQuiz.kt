@@ -37,6 +37,27 @@ class RemoteQuiz(
     var lastError: String? = null
         private set
 
+    /**
+     * 服务端判定今日时长已用完（40902）。
+     * 置位后不允许再用本地题库兜底：本地题库只是网络不可用时的降级，
+     * 不能成为绕过每日上限的通道。
+     */
+    @Volatile
+    var dailyLimitReached: Boolean = false
+        private set
+
+    /**
+     * 最近一次取题是否成功；null 表示还没有结论。
+     * 状态机用它判断「现在是不是离线」，比等下一次心跳（30s）更快地
+     * 触发离线折减，避免拔线后立刻解锁还能拿整段时长。
+     */
+    @Volatile
+    var networkOk: Boolean? = null
+        private set
+
+    /** 当前孩子在服务端的主键；空串表示未绑定或还没拿到档案。 */
+    fun currentChildId(): String = config.lastChildId ?: config.defaultChildId ?: ""
+
     /** 预取一道服务端题目；已有缓存或正在请求时直接跳过。 */
     fun prefetch() {
         if (!config.isBound || !api.isConfigured()) return
@@ -49,12 +70,21 @@ class RemoteQuiz(
         if (!shouldStart) return
         scope.launch {
             try {
-                val question = api.nextQuestion("")?.toQuizQuestion()
+                val question = api.nextQuestion(currentChildId())?.toQuizQuestion()
+                networkOk = true
+                dailyLimitReached = false
                 synchronized(lock) {
                     if (cached == null) cached = question
                     prefetching = false
                 }
+            } catch (e: ApiException) {
+                // 服务端有响应就说明网络是通的；只有业务错误（如每日上限）才置位。
+                networkOk = true
+                if (e.apiCode == API_CODE_DAILY_LIMIT) dailyLimitReached = true
+                lastError = e.message
+                synchronized(lock) { prefetching = false }
             } catch (e: Exception) {
+                networkOk = false
                 lastError = e.message
                 synchronized(lock) { prefetching = false }
             }
@@ -130,7 +160,8 @@ class RemoteQuiz(
         question: QuizQuestion,
         answerIndex: Int,
         durationMs: Long,
-        answeredAt: String
+        answeredAt: String,
+        childId: String = currentChildId()
     ): AttemptRecord = AttemptRecord(
         clientAttemptId = "catt_" + UUID.randomUUID().toString().replace("-", ""),
         questionId = question.id,
@@ -138,7 +169,11 @@ class RemoteQuiz(
         serveId = question.serveId.orEmpty(),
         answerIndex = answerIndex,
         durationMs = durationMs,
-        answeredAt = answeredAt
+        answeredAt = answeredAt,
+        childId = childId,
+        // 没有 serve_id 说明不是本次在线下发的题（断网或题库耗尽走了本地题库），
+        // 服务端据此统计离线答题量，不能一律报 false。
+        offline = question.serveId.isNullOrEmpty()
     )
 
     private fun RemoteQuestion.toQuizQuestion(): QuizQuestion = QuizQuestion(
@@ -173,5 +208,7 @@ class RemoteQuiz(
     private companion object {
         const val MAX_QUEUE = 200
         const val BATCH_SIZE = 200
+        /** 服务端「今日时长已用完」业务码，与 response.go 的 codeDailyLimit 对应。 */
+        const val API_CODE_DAILY_LIMIT = 40902
     }
 }

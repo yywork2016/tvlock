@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.max
+import kotlin.math.min
 
 /** 家长 PIN 校验结果。 */
 sealed class PinResult {
@@ -68,6 +69,17 @@ class SessionController(
     private var questionShownAt = 0L
     private var todayEndDayKey: String = ""
 
+    /** 家长抽查进行中：插一题、暂停计时，答对后恢复抽查前的剩余时长。 */
+    private var verifyPending = false
+    private var verifyRemaining = 0
+
+    /**
+     * 当前是否处于离线状态，由 DeviceLink 的心跳结果维护。
+     * 离线时按 offline_rules 折减时长并限制每日轮次（R-06）。
+     */
+    @Volatile
+    var offlineMode: Boolean = false
+
     /**
      * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
      * fromBoot = false 时是冷启动，按 R-01 一律从锁定待答开始。
@@ -77,6 +89,11 @@ class SessionController(
         started = true
 
         child = Children.find(config.lastChildId) ?: Children.find(config.defaultChildId)
+        // 记住当前孩子：取题与上报都靠它带 child_id，不能只存在内存里。
+        child?.let {
+            config.lastChildId = it.id
+            if (config.defaultChildId == null) config.defaultChildId = it.id
+        }
 
         if (!config.setupDone) {
             phase = LockPhase.PAIRING
@@ -132,6 +149,7 @@ class SessionController(
         if (child == null) {
             if (Children.all.size <= 1) {
                 child = Children.all.firstOrNull()
+                child?.let { config.lastChildId = it.id }
             } else {
                 phase = LockPhase.CHILD_SELECT
                 publish()
@@ -141,13 +159,87 @@ class SessionController(
         beginRound()
     }
 
+    /** 当前孩子的服务端 ID；未选择时为空，上报与取题都靠它。 */
+    fun currentChildId(): String = child?.id.orEmpty()
+
     fun chooseChild(childId: String) {
         val profile = Children.find(childId) ?: return
         child = profile
         config.lastChildId = childId
         if (config.defaultChildId == null) config.defaultChildId = childId
-        config.parentPaused = false
+        // 不在这里清 parentPaused：家长锁定后换个孩子看，锁定状态必须延续，
+        // beginRound 会按 parentPaused 重新进入「家长已暂停」。
         beginRound()
+    }
+
+    /**
+     * 家长端下发真实孩子档案后校正当前孩子。
+     * 绑定前用的是本地示例档案（child_ming / child_lan），这些 ID 在服务端并不存在，
+     * 继续用会让孩子端取题 404、上报串档，所以必须在拿到真实档案后重新对齐。
+     */
+    fun onChildrenUpdated() {
+        if (!Children.isRemote) return
+        val current = child
+        if (current != null && Children.find(current.id) != null) {
+            // 仍在名单内：保留当前选择，只刷新显示名/年级。
+            child = Children.find(current.id)
+            config.lastChildId = current.id
+            publish()
+            return
+        }
+        val next = Children.find(config.lastChildId)
+            ?: Children.find(config.defaultChildId)
+            ?: Children.all.singleOrNull()
+        child = next
+        if (next != null) {
+            config.lastChildId = next.id
+            if (config.defaultChildId == null) config.defaultChildId = next.id
+            // 档案换了就等于换人看，正在进行的答题/倒计时不能延续。
+            if (phase == LockPhase.LOCKED || phase == LockPhase.UNLOCKED) beginRound()
+            return
+        }
+        if (phase != LockPhase.PAIRING && phase != LockPhase.PARENT_PAUSED) {
+            phase = LockPhase.CHILD_SELECT
+            question = null
+            publish()
+        }
+    }
+
+    /**
+     * 家长远程抽查（R-04）：插一道题、暂停倒计时，答对后恢复抽查前的剩余时长。
+     *
+     * 与「结束临时解锁」的区别在于不清零：孩子被抽查不会丢掉已经挣到的观看时间，
+     * 否则家长一抽查就等于变相惩罚，家长也不敢用这个功能。
+     */
+    fun beginParentVerify() {
+        val childNow = child
+        if (childNow == null) {
+            verifyPending = false
+            return
+        }
+        if (phase == LockPhase.UNLOCKED) {
+            verifyPending = true
+            verifyRemaining = remainingSeconds.coerceAtLeast(MIN_DURATION_SECONDS)
+            // 切回答题态：LOCKED 不计时，相当于把倒计时原地冻结。
+            config.remainingSeconds = remainingSeconds.toLong()
+            config.locked = true
+            question = null
+            feedback = FeedbackKind.NONE
+            pendingUnlockAt = 0L
+            pendingNextAt = 0L
+            streak = 0
+            wrongCount = 0
+            sessionDurationSeconds = verifyRemaining
+            phase = LockPhase.LOCKED
+            loadQuestion(childNow)
+            publish()
+            return
+        }
+        // 本来就在答题（或已结束/暂停）：这道当前的题即视为抽查题，
+        // 答对后照常解锁，不需要额外插入。
+        verifyPending = false
+        verifyRemaining = 0
+        publish()
     }
 
     fun answer(optionIndex: Int) {
@@ -178,9 +270,12 @@ class SessionController(
                 record,
                 onResult = { result ->
                     if (question === current && phase == LockPhase.LOCKED && feedback == FeedbackKind.GRADING) {
-                        if (result.explanation.isNotEmpty()) {
-                            question = current.copy(explanation = result.explanation)
-                        }
+                        // 服务端判分同时回传正确答案，答错页才能显示「正确答案：X」；
+                        // 只在本地回填，绝不下发给客户端以外的地方。
+                        question = current.copy(
+                            correctIndex = if (result.correctIndex >= 0) result.correctIndex else current.correctIndex,
+                            explanation = result.explanation.ifEmpty { current.explanation }
+                        )
                         applyAnswerResult(result.isCorrect)
                     }
                 },
@@ -217,7 +312,9 @@ class SessionController(
             streak += 1
             feedback = FeedbackKind.CORRECT
             feedbackAt = now
-            if (streak >= requiredCorrectFor(child)) {
+            // 抽查只要求答对一道，恢复原剩余时长；正常解锁仍按 required_correct。
+            val required = if (verifyPending) 1 else requiredCorrectFor(child)
+            if (streak >= required) {
                 pendingUnlockAt = now + CORRECT_FEEDBACK_MS
             } else {
                 pendingNextAt = now + CORRECT_FEEDBACK_MS
@@ -301,6 +398,8 @@ class SessionController(
     fun pauseProtection() {
         config.parentPaused = true
         config.locked = true
+        verifyPending = false
+        verifyRemaining = 0
         phase = LockPhase.PARENT_PAUSED
         question = null
         feedback = FeedbackKind.NONE
@@ -315,6 +414,9 @@ class SessionController(
     /** 家长临时解锁（当日上限也一并放行），主要用于家长自己想看电视。 */
     fun parentUnlock(minutes: Int = 10) {
         config.parentPaused = false
+        // 家长主动解锁优先级高于抽查：放弃未完成的 verify 流程。
+        verifyPending = false
+        verifyRemaining = 0
         dailyLimitBypassed = true
         startUnlocked(max(60, minutes * 60), bypassDailyLimit = true)
     }
@@ -337,7 +439,8 @@ class SessionController(
 
     fun verifyPin(pin: String): PinResult {
         val verifier = config.pinVerifier ?: return PinResult.NoPin
-        val nowWall = System.currentTimeMillis()
+        // 用校准时间：把系统时间往后调不能解除 PIN 锁定。
+        val nowWall = config.calibratedNow()
         if (config.pinLockUntil > nowWall) {
             return PinResult.LockedOut(((config.pinLockUntil - nowWall) / 1000).toInt())
         }
@@ -373,6 +476,8 @@ class SessionController(
 
     private fun beginRound() {
         val childNow = child
+        verifyPending = false
+        verifyRemaining = 0
         wrongCount = 0
         streak = 0
         feedback = FeedbackKind.NONE
@@ -408,6 +513,13 @@ class SessionController(
             publish()
             return
         }
+        if (offlineRoundsExhausted(childNow)) {
+            // 断网时每日轮次上限已用完：只能等联网或次日，不能靠离线无限续期。
+            phase = LockPhase.TODAY_END
+            question = null
+            publish()
+            return
+        }
 
         loadQuestion(childNow)
         publish()
@@ -424,6 +536,10 @@ class SessionController(
 
         val now = SystemClock.elapsedRealtime()
         dailyLimitBypassed = bypassDailyLimit
+        // 离线解锁按轮计数，用于 offline_max_rounds_per_day 的日上限。
+        if (isOfflineNow() && !bypassDailyLimit) {
+            childNow?.let { config.addOfflineRound(it.id) }
+        }
         phase = LockPhase.UNLOCKED
         remainingSeconds = seconds
         sessionDurationSeconds = seconds
@@ -492,6 +608,18 @@ class SessionController(
 
     private fun doUnlock() {
         val childNow = child ?: return
+        // 抽查答对：恢复抽查前的剩余时长，不按本次折减重算。
+        if (verifyPending) {
+            val restore = verifyRemaining
+            verifyPending = false
+            verifyRemaining = 0
+            if (restore > 0) {
+                startUnlocked(restore)
+            } else {
+                beginRound()
+            }
+            return
+        }
         if (dailyLimitReached(childNow)) {
             phase = LockPhase.TODAY_END
             question = null
@@ -545,18 +673,48 @@ class SessionController(
 
     private fun dailyLimitReached(childNow: ChildProfile?): Boolean {
         if (childNow == null) return false
+        // 服务端判定优先：本地账本可能因断网漏报而偏低，不能因此继续放行。
+        if (remoteQuiz?.dailyLimitReached == true) return true
         val limitMinutes = config.dailyLimitMinutes
         if (limitMinutes <= 0) return false
         return config.usageToday(childNow.id) >= limitMinutes * 60
     }
 
+    /** 当前是否按离线规则运行：未绑定、心跳失败、最近一次取题失败都算离线。 */
+    private fun isOfflineNow(): Boolean {
+        if (!config.isBound) return true
+        if (offlineMode) return true
+        return remoteQuiz?.networkOk == false
+    }
+
     private fun computeDurationSeconds(childNow: ChildProfile?): Int {
         val base = max(MIN_DURATION_SECONDS, config.baseMinutes * 60)
-        if (childNow == null) return base
-        if (requiredCorrectFor(childNow) > 1) return base
-        if (!config.wrongReductionEnabled) return base
-        if (wrongCount < 2) return base
-        return max(MIN_DURATION_SECONDS, (config.baseMinutes - config.wrongPenaltyMinutes * (wrongCount - 1)) * 60)
+        // R-06：断网时按家长设置的 offline_rules.duration_scale 折减，
+        // 否则拔掉网线就能拿到完整时长，离线规则形同虚设。
+        val capped = if (isOfflineNow()) {
+            val scale = config.offlineDurationScale.coerceIn(0.1f, 1f)
+            max(MIN_DURATION_SECONDS, (base * scale).toInt())
+        } else {
+            base
+        }
+        if (childNow == null) return capped
+        if (requiredCorrectFor(childNow) > 1) return capped
+        if (!config.wrongReductionEnabled) return capped
+        if (wrongCount < 2) return capped
+        val reduced = max(
+            MIN_DURATION_SECONDS,
+            (config.baseMinutes - config.wrongPenaltyMinutes * (wrongCount - 1)) * 60
+        )
+        // 折减只能让时长更短，不能因为折减反而把离线额度抬回在线水平。
+        return min(capped, reduced)
+    }
+
+    /** 离线轮次是否已用完（R-06：断网时每天最多 N 轮）。 */
+    private fun offlineRoundsExhausted(childNow: ChildProfile?): Boolean {
+        if (!isOfflineNow() || childNow == null) return false
+        val maxRounds = config.offlineMaxRoundsPerDay
+        if (maxRounds <= 0) return false
+        return config.offlineRoundsToday(childNow.id) >= maxRounds
     }
 
     private fun requiredCorrectFor(childNow: ChildProfile?): Int {

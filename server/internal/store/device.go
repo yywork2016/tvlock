@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -282,8 +283,15 @@ func (s *Store) Config(deviceID string) (*Config, error) {
 	return &cfg, nil
 }
 
+// ErrConfigConflict 表示配置在读取之后被其他家长改过（乐观锁失败）。
+var ErrConfigConflict = errors.New("config version conflict")
+
+// SaveConfig 以 cfg.Version 为期望版本做 CAS 写入：
+// UPDATE 带 version 条件，并发双写时后到的一方会得到 ErrConfigConflict，
+// 而不是静默覆盖对方的修改。
 func (s *Store) SaveConfig(deviceID string, cfg *Config) error {
-	cfg.Version++
+	expected := cfg.Version
+	cfg.Version = expected + 1
 	cfg.UpdatedAt = TS(Now())
 	var pinned any
 	if cfg.PinnedQuestionID == "" {
@@ -291,14 +299,26 @@ func (s *Store) SaveConfig(deviceID string, cfg *Config) error {
 	} else {
 		pinned = cfg.PinnedQuestionID
 	}
-	_, err := s.DB.Exec(`UPDATE device_configs SET unlock_minutes = ?, daily_limit_minutes = ?, subjects_json = ?,
+	res, err := s.DB.Exec(`UPDATE device_configs SET unlock_minutes = ?, daily_limit_minutes = ?, subjects_json = ?,
 		show_timer = ?, difficulty = ?, show_explanation = ?, wrong_review = ?, cooldown = ?, required_correct = ?,
 		wrong_reduction = ?, mastery_threshold = ?, offline_rules_json = ?, penalty_json = ?, pinned_question_id = ?,
-		version = ?, updated_at = ? WHERE device_id = ?`,
+		version = ?, updated_at = ? WHERE device_id = ? AND version = ?`,
 		cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer, cfg.Difficulty, boolInt(cfg.ShowExplanation),
 		boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect, boolInt(cfg.WrongReduction),
-		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned, cfg.Version, cfg.UpdatedAt, deviceID)
-	return err
+		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned, cfg.Version, cfg.UpdatedAt, deviceID, expected)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		// 回滚内存里的版本号，让调用方还能用于返回当前值。
+		cfg.Version = expected
+		return ErrConfigConflict
+	}
+	return nil
 }
 
 // ExpireIssuedTokens 清理过期 / 长期未被领取的明文设备令牌，
@@ -307,6 +327,11 @@ func (s *Store) ExpireIssuedTokens() {
 	_, _ = s.DB.Exec(`UPDATE pairing_codes SET issued_token = NULL
 		WHERE issued_token IS NOT NULL AND (expires_at <= ? OR created_at <= ?)`,
 		TS(Now()), TS(Now().Add(-time.Hour)))
+}
+
+// ExpirePairings 删除一天前的历史票据，避免匿名接口被刷时把表撑爆。
+func (s *Store) ExpirePairings() {
+	_, _ = s.DB.Exec(`DELETE FROM pairing_codes WHERE created_at <= ?`, TS(Now().Add(-24*time.Hour)))
 }
 
 func (s *Store) ClearPinnedQuestion(deviceID string) {

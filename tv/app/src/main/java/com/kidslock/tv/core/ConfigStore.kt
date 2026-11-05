@@ -2,6 +2,7 @@ package com.kidslock.tv.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import com.kidslock.tv.BuildConfig
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -166,7 +167,40 @@ class ConfigStore(context: Context) {
             prefs.edit().putLong(KEY_LAST_SEEN, value).apply()
         }
 
-    fun todayKey(): String = dayFormat.format(Date())
+    // ---------------- 服务端时钟校准 ----------------
+
+    @Volatile
+    private var serverEpochMillis = 0L
+
+    @Volatile
+    private var serverEpochAt = 0L
+
+    /** 用心跳返回的 server_time 校准本机时间，之后靠单调时钟推进。 */
+    fun syncServerClock(serverTime: String) {
+        val millis = parseServerTs(serverTime) ?: return
+        serverEpochMillis = millis
+        serverEpochAt = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * 校准后的「现在」。有服务端基准时不受系统日期影响：
+     * 孩子把电视日期往后调一天也拿不到新的每日额度，PIN 锁定也不会被前跳解除。
+     */
+    fun calibratedNow(): Long {
+        if (serverEpochMillis <= 0L) return System.currentTimeMillis()
+        return serverEpochMillis + (SystemClock.elapsedRealtime() - serverEpochAt)
+    }
+
+    private fun parseServerTs(value: String): Long? {
+        if (value.isEmpty()) return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(value)?.time
+        }.getOrNull()
+    }
+
+    fun todayKey(): String = dayFormat.format(Date(calibratedNow()))
 
     fun usageToday(childId: String): Int =
         prefs.getInt("$KEY_USAGE_PREFIX${todayKey()}:$childId", 0)
@@ -175,6 +209,15 @@ class ConfigStore(context: Context) {
         if (seconds <= 0) return
         val key = "$KEY_USAGE_PREFIX${todayKey()}:$childId"
         prefs.edit().putInt(key, prefs.getInt(key, 0) + seconds).apply()
+    }
+
+    /** 今日已用掉的离线解锁轮次（R-06：断网时按轮次限制，避免离线无限续期）。 */
+    fun offlineRoundsToday(childId: String): Int =
+        prefs.getInt("$KEY_OFFLINE_ROUND_PREFIX${todayKey()}:$childId", 0)
+
+    fun addOfflineRound(childId: String) {
+        val key = "$KEY_OFFLINE_ROUND_PREFIX${todayKey()}:$childId"
+        prefs.edit().putInt(key, prefs.getInt(key, 0) + 1).apply()
     }
 
     /** 读取最近 24 小时出现过的题目，用于同题冷却。 */
@@ -193,7 +236,8 @@ class ConfigStore(context: Context) {
     }
 
     fun markSeen(questionId: String) {
-        val now = System.currentTimeMillis()
+        // 用校准时间：前跳系统日期不能让同题冷却失效。
+        val now = calibratedNow()
         val recent = seenQuestions()
             .filterValues { now - it < SEEN_WINDOW_MILLIS }
             .toMutableMap()
@@ -339,6 +383,7 @@ class ConfigStore(context: Context) {
         const val KEY_REMAINING_SECONDS = "remaining_seconds"
         const val KEY_LAST_SEEN = "last_seen_wall"
         const val KEY_USAGE_PREFIX = "usage:"
+        const val KEY_OFFLINE_ROUND_PREFIX = "offline_rounds:"
         const val KEY_SEEN = "seen_questions"
         const val KEY_PAIRING_CODE = "pairing_code"
         const val KEY_PAIRING_EXPIRES = "pairing_code_expires"

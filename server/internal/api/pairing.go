@@ -31,7 +31,9 @@ func (h *Handler) pairingTokens(c *gin.Context) {
 		fail(c, badRequest("client_id must be 6-128 chars"))
 		return
 	}
-	if !h.pairingLimiter.allow(req.ClientID) {
+	// 限流键必须用 IP：client_id 是请求体里自报的，换一个就得到新的计数窗口，
+	// 等于没有限流（会被人刷爆 pairing_codes 表）。
+	if !h.pairingLimiter.allow(c.ClientIP()) {
 		fail(c, tooMany("pairing token requested too frequently"))
 		return
 	}

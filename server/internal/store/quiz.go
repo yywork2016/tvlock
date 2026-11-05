@@ -122,6 +122,34 @@ func (s *Store) DeferWrongReview(childID, questionID string, at time.Time) {
 		TS(Now()), TS(at), childID, questionID)
 }
 
+// PinnedWrongQuestion 取家长标记「下次必考」的错题（不受 next_review_at 限制）。
+// 之前 pinned 只写入错题本，出题侧读的是 device_configs.pinned_question_id，
+// 两边对不上，家长点了「下次必考」实际毫无效果。
+func (s *Store) PinnedWrongQuestion(childID string, subjects []string, familyID string) (*Question, error) {
+	if len(subjects) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	args := []any{childID}
+	placeholders := make([]string, 0, len(subjects))
+	for _, sub := range subjects {
+		placeholders = append(placeholders, "?")
+		args = append(args, sub)
+	}
+	args = append(args, familyID, familyID)
+	query := fmt.Sprintf(`SELECT %s FROM wrong_questions w JOIN questions q ON q.id = w.question_id AND q.source = w.question_source
+		WHERE w.child_id = ? AND w.status = 'pending' AND w.pinned = 1
+		AND q.status = 'active' AND q.subject IN (%s) AND (q.family_id IS NULL OR q.family_id = ? OR q.family_id = ?)
+		ORDER BY w.last_wrong_at ASC LIMIT 1`, questionColumnsQ, strings.Join(placeholders, ","))
+	row := s.DB.QueryRow(query, args...)
+	return scanQuestion(row)
+}
+
+// ClearWrongPinned 消费掉「下次必考」标记，保证这道题本轮只出现一次。
+func (s *Store) ClearWrongPinned(childID, questionID string) {
+	_, _ = s.DB.Exec(`UPDATE wrong_questions SET pinned = 0 WHERE child_id = ? AND question_id = ?`,
+		childID, questionID)
+}
+
 // InsertAttempt 幂等落库，并按 R-03 更新错题本状态机。
 // AttemptByClientID 支持幂等重试：同一 client_attempt_id 的网络重发直接回放上次结果，
 // 不会因为 serve 已被消费而丢记录。未找到返回 (nil, nil)。

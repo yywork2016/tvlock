@@ -71,6 +71,17 @@ func (h *Handler) quizNext(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 每日上限的熔断点必须在服务端：TV 上报的 daily_used_seconds 只作参考，
+	// 真正判定读服务端累计值（含未结算会话），否则拔网线或报 0 即可无限观看。
+	usage, err := h.st.UsageToday(child.ID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if cfg.DailyLimitMinutes > 0 && usage.WatchedSeconds >= cfg.DailyLimitMinutes*60 {
+		fail(c, dailyLimitErr("daily limit reached"))
+		return
+	}
 	question, err := h.quiz.Next(device, child, cfg)
 	if err != nil {
 		if err == quiz.ErrNoQuestion {
@@ -119,6 +130,9 @@ func (h *Handler) quizNext(c *gin.Context) {
 		"question":       view,
 		"config_version": cfg.Version,
 		"wrong_pending":  pending,
+		"today_usage":    usage,
+		// 单位秒，TV 可直接换算成「今日已用 x/60 分钟」。
+		"daily_limit_seconds": cfg.DailyLimitMinutes * 60,
 	})
 }
 
@@ -292,8 +306,12 @@ func (h *Handler) checkAttempt(c *gin.Context) {
 		"correct_index": correctIndex,
 		"server_time":   result.ServerTime,
 	}
+	// 家长关掉「答错显示解析」后，判分接口也不能把解析发下去，
+	// 否则出题时裁剪、判分时又给回来，等于没关。
 	if question.Explanation != "" {
-		out["explanation"] = question.Explanation
+		if cfg, cfgErr := h.st.Config(device.ID); cfgErr == nil && cfg.ShowExplanation {
+			out["explanation"] = question.Explanation
+		}
 	}
 	ok(c, out)
 }
@@ -380,6 +398,12 @@ func (h *Handler) reportState(device *store.Device, in stateInput) error {
 	source := in.Source
 	if source == "" {
 		source = "app"
+	}
+	// 用量以服务端为准：TV 上报 0 也只是「本地没记」，不能覆盖账本。
+	if childID != "" {
+		if usage, uerr := h.st.UsageToday(childID); uerr == nil {
+			in.DailyUsedSeconds = usage.WatchedSeconds
+		}
 	}
 	if err := h.st.ReportState(device.ID, childID, in.Phase, in.RemainingSeconds, in.DailyUsedSeconds, in.SessionStartedAt, source, in.Offline); err != nil {
 		return err

@@ -119,11 +119,23 @@ Page({
       wx.showToast({ title: '请先绑定电视', icon: 'none' });
       return;
     }
+    // 乐观锁：带上页面加载时读到的版本，避免与另一位家长的修改互相覆盖。
+    const expectedVersion = this.data.config && this.data.config.version;
     try {
-      await store.updateConfig(this.data.deviceId, patch);
+      await store.updateConfig(this.data.deviceId, patch, expectedVersion);
       wx.showToast({ title: successText || '已保存', icon: 'success' });
       await this.refresh();
     } catch (error) {
+      if (error.code === 'CONFLICT') {
+        // 服务端已拒绝写入：刷新到最新版本再让用户确认，不假装保存成功。
+        await this.refresh();
+        wx.showModal({
+          title: '设置已被更新',
+          content: '另一位家长刚修改过设置，已为你刷新到最新版本，请确认后再试。',
+          showCancel: false,
+        });
+        return;
+      }
       wx.showToast({ title: error.message || '保存失败', icon: 'none' });
     }
   },

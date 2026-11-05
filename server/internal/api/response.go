@@ -15,10 +15,12 @@ const (
 	codeForbidden    = 40301
 	codeNotFound     = 40401
 	codeConflict     = 40901
-	codeExpired      = 41001
-	codeTooMany      = 42901
-	codeNoQuestion   = 42201
-	codeInternal     = 50001
+	// codeDailyLimit 表示今日可观看时长已用完，TV 据此进入「今日结束」而非报错重试。
+	codeDailyLimit = 40902
+	codeExpired    = 41001
+	codeTooMany    = 42901
+	codeNoQuestion = 42201
+	codeInternal   = 50001
 )
 
 type apiError struct {
@@ -38,6 +40,11 @@ func notFound(msg string) *apiError   { return &apiError{http.StatusNotFound, co
 func conflict(msg string) *apiError   { return &apiError{http.StatusConflict, codeConflict, msg} }
 func expiredErr(msg string) *apiError { return &apiError{http.StatusGone, codeExpired, msg} }
 func tooMany(msg string) *apiError    { return &apiError{http.StatusTooManyRequests, codeTooMany, msg} }
+
+// dailyLimitErr 携带额度明细，TV 可以直接展示「今日已用 60/60 分钟」。
+func dailyLimitErr(msg string) *apiError {
+	return &apiError{http.StatusConflict, codeDailyLimit, msg}
+}
 
 type envelope struct {
 	Code      int    `json:"code"`

@@ -59,6 +59,11 @@ func (h *Handler) wsDevice(c *gin.Context) {
 	client := h.hub.Register(device.ID, conn)
 	defer func() {
 		h.hub.Unregister(client)
+		// 设备重连时新连接已经接管（Register 会替换旧 client），
+		// 旧连接的 defer 不能把家长端显示成「离线」。
+		if h.hub.Online(device.ID) {
+			return
+		}
 		h.publishDeviceOnline(device, false)
 	}()
 	h.st.TouchDevice(device.ID)

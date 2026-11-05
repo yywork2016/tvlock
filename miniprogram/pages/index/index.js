@@ -149,6 +149,10 @@ Page({
       phaseDesc: device.online ? phase.desc : '最后状态：' + phase.label + ' · 非实时',
       remainingText: phase.key === 'watching' ? fmt.clock(remaining) : '--:--',
       remainingSeconds: remaining,
+      // 原始剩余值与快照时刻：tick 只能用它们扣一次。
+      // 之前 tick 拿已扣减过的 remainingSeconds 再按 updated_at 扣一次，每次刷新突跳 10–45 秒。
+      baseRemainingSeconds: Math.max(0, Number(rawState.remaining_seconds) || 0),
+      snapshotAt: Date.now(),
       updatedAt: rawState.updated_at || '',
       grantSeconds,
       progressWidth: phase.key === 'watching' ? fmt.percent(remaining, grantSeconds) : 0,
@@ -190,10 +194,9 @@ Page({
   tick() {
     const primary = this.data.primary;
     if (!primary || primary.phaseKey !== 'watching') return;
-    const left = fmt.remainingSeconds({
-      remaining_seconds: primary.remainingSeconds,
-      updated_at: primary.updatedAt,
-    });
+    // 从快照时刻起按本地相对时间递减，既不重复扣减，也不受手机时钟偏差影响。
+    const elapsed = Math.floor((Date.now() - (primary.snapshotAt || Date.now())) / 1000);
+    const left = Math.max(0, (primary.baseRemainingSeconds || 0) - elapsed);
     this.setData({
       'primary.remainingText': fmt.clock(left),
       'primary.progressWidth': fmt.percent(left, primary.grantSeconds),

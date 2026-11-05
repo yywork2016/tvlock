@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -128,7 +129,35 @@ func (h *Handler) deviceConfig(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	ok(c, h.configView(cfg, h.planForDevice(device.ID)))
+	view := h.configView(cfg, h.planForDevice(device.ID))
+	h.attachChildren(view, device)
+	ok(c, view)
+}
+
+// attachChildren 把真实孩子档案下发给电视端。
+// 多孩子场景下取题、状态上报、切换指令都必须用真实 child_id，
+// 电视端不能再依赖本地硬编码的演示名单。
+func (h *Handler) attachChildren(view gin.H, device *store.Device) {
+	if device.FamilyID == nil {
+		return
+	}
+	children, err := h.st.ListChildren(*device.FamilyID)
+	if err != nil {
+		return
+	}
+	items := make([]gin.H, 0, len(children))
+	for _, ch := range children {
+		items = append(items, gin.H{"id": ch.ID, "name": ch.Name, "grade": ch.Grade})
+	}
+	view["children"] = items
+	defaultChild := ""
+	if device.DefaultChildID != nil {
+		defaultChild = *device.DefaultChildID
+	}
+	if defaultChild == "" && len(children) > 0 {
+		defaultChild = children[0].ID
+	}
+	view["default_child_id"] = defaultChild
 }
 
 type configPatch struct {
@@ -277,6 +306,11 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 	}
 
 	if err := h.st.SaveConfig(device.ID, cfg); err != nil {
+		if errors.Is(err, store.ErrConfigConflict) {
+			// 读到写之间被另一位家长改过：让前端刷新后重试，不能假装保存成功。
+			fail(c, conflict("config version conflict, please refresh before saving"))
+			return
+		}
 		fail(c, err)
 		return
 	}

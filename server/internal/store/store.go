@@ -141,7 +141,22 @@ func TS(t time.Time) string { return t.UTC().Format(tsLayout) }
 
 func Now() time.Time { return time.Now().UTC() }
 
-func ParseTS(v string) (time.Time, error) { return time.Parse(tsLayout, v) }
+// tsLayouts 覆盖秒级、毫秒级与带时区偏移的时间写法。
+// 客户端补传的 answered_at 常带毫秒，只认一种格式会静默解析失败，
+// 让离线答题的更新时间被改写成「现在」，错题 24h/48h 排期随之错乱。
+var tsLayouts = []string{tsLayout, "2006-01-02T15:04:05.999Z", time.RFC3339Nano}
+
+func ParseTS(v string) (time.Time, error) {
+	var lastErr error
+	for _, layout := range tsLayouts {
+		t, err := time.Parse(layout, v)
+		if err == nil {
+			return t, nil
+		}
+		lastErr = err
+	}
+	return time.Time{}, lastErr
+}
 
 func DayKey(t time.Time) string {
 	return t.In(shanghai).Format(dayLayout)
