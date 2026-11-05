@@ -50,17 +50,40 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.DB.Close() }
 
+// migrate 分三段执行：先建表，再给老库补列，最后建索引。
+// 顺序不能颠倒：新索引会引用新列（如 commands.client_request_id），
+// 若先执行索引，老库升级时会因 "no such column" 直接启动失败。
 func (s *Store) migrate() error {
-	for _, stmt := range strings.Split(schemaSQL, ";\n") {
+	// Windows 检出可能把 schema.sql 转成 CRLF，而切分符是 ";\n"，
+	// 不规范化会把整份 schema 当成一条语句执行（并引用尚不存在的列）。
+	schema := strings.ReplaceAll(schemaSQL, "\r\n", "\n")
+	var tables, others []string
+	for _, stmt := range strings.Split(schema, ";\n") {
 		stmt = strings.TrimSpace(stmt)
 		if stmt == "" {
 			continue
 		}
+		if strings.Contains(strings.ToLower(stmt), "create table") {
+			tables = append(tables, stmt)
+		} else {
+			others = append(others, stmt)
+		}
+	}
+
+	for _, stmt := range tables {
 		if _, err := s.DB.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate %q: %w", firstLine(stmt), err)
 		}
 	}
-	return s.ensureColumns()
+	if err := s.ensureColumns(); err != nil {
+		return err
+	}
+	for _, stmt := range others {
+		if _, err := s.DB.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate %q: %w", firstLine(stmt), err)
+		}
+	}
+	return nil
 }
 
 // ensureColumns 兼容已存在的数据库：CREATE TABLE IF NOT EXISTS 不会补新列。

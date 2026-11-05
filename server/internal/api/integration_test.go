@@ -292,6 +292,30 @@ func TestDeviceMinimalLoop(t *testing.T) {
 		t.Fatalf("server grading failed: %s", checkEnv.Data)
 	}
 
+	// 9.6 同一 serve 换一个 client_attempt_id 重放必须被拒，否则可遍历选项必中。
+	ts.mustCall("POST", "/v1/device/attempts/check", ts.device, gin.H{
+		"client_attempt_id": "c-check-replay",
+		"question_id":       next.Question.ID,
+		"serve_id":          next.Question.ServeID,
+		"answer_index":      next.Question.CorrectIndex,
+	}, 400)
+
+	// 9.7 同一 client_attempt_id 的弱网重发应回放上次结果而不是报错。
+	replayEnv := ts.mustCall("POST", "/v1/device/attempts/check", ts.device, gin.H{
+		"client_attempt_id": "c-check-1",
+		"question_id":       next.Question.ID,
+		"serve_id":          next.Question.ServeID,
+		"answer_index":      next.Question.CorrectIndex,
+	}, 200)
+	var replayed struct {
+		IsCorrect bool `json:"is_correct"`
+		Duplicate bool `json:"duplicate"`
+	}
+	_ = json.Unmarshal(replayEnv.Data, &replayed)
+	if !replayed.Duplicate || !replayed.IsCorrect {
+		t.Fatalf("idempotent replay failed: %s", replayEnv.Data)
+	}
+
 	// 10. 错题到期后优先回流
 	if _, err := ts.st.DB.Exec(`UPDATE wrong_questions SET next_review_at = ? WHERE question_id = ?`,
 		store.TS(store.Now().Add(-time.Minute)), q1); err != nil {

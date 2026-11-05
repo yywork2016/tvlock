@@ -14,7 +14,7 @@
     <view class="field">
       <view class="field-label">服务端地址</view>
       <input class="input" type="text" placeholder="http://127.0.0.1:8080" value="{{baseUrl}}" bindinput="onBaseUrlInput" disabled="{{mode != 'server'}}" />
-      <view class="field-hint">与 server/ 的 Gin 服务一致；真机预览需使用局域网或公网 HTTPS 地址，并在小程序后台配置 request 合法域名。</view>
+      <view class="field-hint">正式服务：http://127.0.0.1:8080（80 端口）。当前为 HTTP，真机预览需在小程序后台配置 request/socket 合法域名；上线前请换成 HTTPS。</view>
     </view>
     <view class="row">
       <button class="btn btn-primary grow gap-12" bindtap="save" disabled="{{saving}}">保存并切换</button>

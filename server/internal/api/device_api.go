@@ -150,6 +150,24 @@ func (h *Handler) submitAttempt(device *store.Device, in attemptInput) (*attempt
 		return nil, badRequest("duration_ms out of range")
 	}
 
+	// 幂等优先：弱网重发同一 client_attempt_id 时直接回放上次结果，
+	// 不能因为 serve 已被消费而失败，否则会丢掉孩子的真实答题记录。
+	if existing, ierr := h.st.AttemptByClientID(in.ClientAttemptID); ierr != nil {
+		return nil, ierr
+	} else if existing != nil {
+		if existing.DeviceID != device.ID {
+			return nil, conflict("client_attempt_id already used by another device")
+		}
+		return &attemptResult{
+			AttemptID:       existing.ID,
+			ClientAttemptID: existing.ClientAttemptID,
+			QuestionID:      existing.QuestionID,
+			IsCorrect:       existing.IsCorrect,
+			Duplicate:       true,
+			ServerTime:      store.TS(store.Now()),
+		}, nil
+	}
+
 	// 题目来源一律以库里为准：客户端伪造 source 会让错题本 JOIN 不上，
 	// 直接破坏 24h/48h 回流。
 	source := question.Source
@@ -175,7 +193,13 @@ func (h *Handler) submitAttempt(device *store.Device, in attemptInput) (*attempt
 			return nil, badRequest("invalid serve_id")
 		}
 		correctIndex = serve.CorrectIndex
-		h.st.ConsumeServe(serve.ID)
+		consumed, cerr := h.st.ConsumeServe(serve.ID)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if !consumed {
+			return nil, badRequest("serve_id already used")
+		}
 	}
 
 	cfg, err := h.st.Config(device.ID)

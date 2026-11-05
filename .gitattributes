@@ -1,0 +1,6 @@
+# schema.sql 会被 go:embed 后用 ";\n" 切分执行，必须保持 LF。
+# Windows 默认 checkout 成 CRLF 会让切分失效，导致迁移失败。
+*.sql text eol=lf
+
+# Go 源码统一 LF（gofmt 产物）
+*.go text eol=lf

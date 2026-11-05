@@ -123,6 +123,29 @@ func (s *Store) DeferWrongReview(childID, questionID string, at time.Time) {
 }
 
 // InsertAttempt 幂等落库，并按 R-03 更新错题本状态机。
+// AttemptByClientID 支持幂等重试：同一 client_attempt_id 的网络重发直接回放上次结果，
+// 不会因为 serve 已被消费而丢记录。未找到返回 (nil, nil)。
+func (s *Store) AttemptByClientID(clientAttemptID string) (*Attempt, error) {
+	if strings.TrimSpace(clientAttemptID) == "" {
+		return nil, nil
+	}
+	var a Attempt
+	var correct int
+	err := s.DB.QueryRow(`SELECT id, device_id, child_id, question_id, question_source, is_correct,
+		duration_ms, answered_at, offline, client_attempt_id FROM attempts WHERE client_attempt_id = ?`,
+		clientAttemptID).
+		Scan(&a.ID, &a.DeviceID, &a.ChildID, &a.QuestionID, &a.QuestionSource, &correct,
+			&a.DurationMs, &a.AnsweredAt, &a.Offline, &a.ClientAttemptID)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a.IsCorrect = correct != 0
+	return &a, nil
+}
+
 func (s *Store) InsertAttempt(a Attempt, masteryThreshold int) (bool, *Attempt, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -249,6 +272,17 @@ func (s *Store) Serve(id string) (*Serve, error) {
 	return &serve, nil
 }
 
-func (s *Store) ConsumeServe(id string) {
-	_, _ = s.DB.Exec(`UPDATE question_serves SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL`, TS(Now()), id)
+// ConsumeServe 原子占用一次出题记录：并发提交时只有一个能成功。
+// 返回 false 表示该 serve 已被使用过，调用方必须拒绝重复判分，避免遍历选项。
+func (s *Store) ConsumeServe(id string) (bool, error) {
+	res, err := s.DB.Exec(`UPDATE question_serves SET consumed_at = ?
+		WHERE id = ? AND consumed_at IS NULL`, TS(Now()), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
