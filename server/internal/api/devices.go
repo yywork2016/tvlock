@@ -131,6 +131,12 @@ func (h *Handler) deviceConfig(c *gin.Context) {
 	}
 	view := h.configView(cfg, h.planForDevice(device.ID))
 	h.attachChildren(view, device)
+	// 电视端离线校验家长 PIN 需要 verifier（加盐 PBKDF2，不是明文）。
+	if device.FamilyID != nil {
+		if verifier, err := h.st.FamilyPINVerifier(*device.FamilyID); err == nil && verifier != "" {
+			view["pin_verifier"] = verifier
+		}
+	}
 	ok(c, view)
 }
 

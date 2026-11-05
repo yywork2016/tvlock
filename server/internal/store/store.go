@@ -96,6 +96,8 @@ func (s *Store) ensureColumns() error {
 		{"device_configs", "difficulty", `ALTER TABLE device_configs ADD COLUMN difficulty TEXT NOT NULL DEFAULT 'normal'`},
 		{"commands", "result_json", `ALTER TABLE commands ADD COLUMN result_json TEXT`},
 		{"commands", "client_request_id", `ALTER TABLE commands ADD COLUMN client_request_id TEXT`},
+		{"family_settings", "pin_fail_count", `ALTER TABLE family_settings ADD COLUMN pin_fail_count INTEGER NOT NULL DEFAULT 0`},
+		{"family_settings", "pin_locked_until", `ALTER TABLE family_settings ADD COLUMN pin_locked_until TEXT NOT NULL DEFAULT ''`},
 	}
 	for _, add := range additions {
 		rows, err := s.DB.Query(`PRAGMA table_info(` + add.table + `)`)

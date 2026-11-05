@@ -75,7 +75,7 @@
       <view class="list-item" bindtap="openSheet" data-type="pin">
         <view class="grow">
           <view class="text strong">家长 PIN</view>
-          <view class="small">{{pinEnabled ? '已设置 6 位数字，解绑等敏感操作需校验' : '未设置 · 配对成功后建议立即设置'}}</view>
+          <view class="small">{{pinEnabled ? '已设置 · 手机与电视共用同一套 6 位数字' : '未设置 · 解绑设备与改规则前请先设置'}}</view>
         </view>
         <text class="list-arrow">›</text>
       </view>
@@ -88,8 +88,8 @@
       </view>
       <view class="list-item" bindtap="goSettings">
         <view class="grow">
-          <view class="text strong">连接服务器</view>
-          <view class="small">切换演示数据与自建后端、配置服务地址</view>
+          <view class="text strong">关于与诊断</view>
+          <view class="small">版本信息、服务连接状态与开发者选项</view>
         </view>
         <text class="list-arrow">›</text>
       </view>
@@ -103,18 +103,39 @@
     </view>
 
     <view class="hint">{{notice}}</view>
+
+    <view class="card card--tight" bindtap="openSheet" data-type="account">
+      <view class="row row--between">
+        <view>
+          <view class="text strong">注销账号</view>
+          <view class="small">解绑全部电视并删除家庭数据，不可恢复</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+    </view>
+
     <view class="small" style="text-align:center;margin-top:24rpx">先答后看 · 家长掌控端 v0.1.0</view>
   </block>
 
   <view class="mask" wx:if="{{sheet.visible}}" bindtap="closeSheet"></view>
   <view class="sheet" wx:if="{{sheet.visible}}">
     <block wx:if="{{sheet.type == 'pin'}}">
-      <view class="sheet-title">设置家长 PIN</view>
-      <view class="sheet-desc">6 位数字，用于解绑设备、重置配置等敏感操作；请抄下来保存，服务端只存加盐哈希。</view>
+      <view class="sheet-title">{{pinEnabled ? '修改家长 PIN' : '设置家长 PIN'}}</view>
+      <view class="sheet-desc">6 位数字，用于解绑设备、修改规则等敏感操作；手机与电视共用同一套 PIN，断网时也能在电视上解锁。服务端只保存加盐哈希。</view>
+      <view class="field" wx:if="{{pinEnabled}}">
+        <view class="field-label">当前 PIN</view>
+        <input class="input" type="number" password maxlength="6" placeholder="输入当前 6 位数字" value="{{pinOldInput}}" bindinput="onPinOldInput" />
+      </view>
       <view class="field">
+        <view class="field-label">新 PIN</view>
         <input class="input" type="number" password maxlength="6" placeholder="输入 6 位数字" value="{{pinInput}}" bindinput="onPinInput" />
       </view>
-      <button class="btn btn-primary btn-block" bindtap="savePin">保存 PIN</button>
+      <view class="field">
+        <view class="field-label">确认新 PIN</view>
+        <input class="input" type="number" password maxlength="6" placeholder="再输入一次" value="{{pinConfirmInput}}" bindinput="onPinConfirmInput" />
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="savePin" disabled="{{submitting}}">{{submitting ? '保存中…' : '保存 PIN'}}</button>
+      <button wx:if="{{pinEnabled}}" class="btn btn-plain btn-block" style="margin-top:16rpx" bindtap="disablePin" disabled="{{submitting}}">关闭家长 PIN</button>
     </block>
 
     <block wx:elif="{{sheet.type == 'subscription'}}">
@@ -139,6 +160,21 @@
       <button class="btn btn-primary btn-block" bindtap="showUpgradeHint">了解开通方式</button>
     </block>
 
+    <block wx:elif="{{sheet.type == 'account'}}">
+      <view class="sheet-title">注销账号</view>
+      <view class="sheet-desc">注销后将解绑全部电视、删除孩子档案、答题记录与自定义题目，无法恢复。请输入「注销」确认。</view>
+      <view class="field">
+        <view class="field-label">确认文案</view>
+        <input class="input" type="text" placeholder="请输入：注销" value="{{confirmInput}}" bindinput="onConfirmInput" />
+      </view>
+      <view class="field" wx:if="{{pinEnabled}}">
+        <view class="field-label">家长 PIN</view>
+        <input class="input" type="number" password maxlength="6" placeholder="输入 6 位数字" value="{{pinOldInput}}" bindinput="onPinOldInput" />
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="confirmDeleteAccount" disabled="{{submitting}}">{{submitting ? '处理中…' : '确认注销'}}</button>
+      <view class="hint hint--warn" style="margin-top:16rpx">注销不可撤销，请确认已无正在使用的电视。</view>
+    </block>
+
     <block wx:else>
       <view class="sheet-title">隐私与关于</view>
       <view class="sheet-desc">先答后看是「锁屏小课堂」的家长掌控端，电视负责执行，手机负责配置与干预。</view>
@@ -146,7 +182,7 @@
         <view class="text gap-16">· 儿童数据最小化：只记录昵称、年级、答题与观看时长，不采集位置、通讯录、人脸。</view>
         <view class="text gap-16">· TV 端永不显示账号密码，仅通过扫码配对获得设备令牌。</view>
         <view class="text gap-16">· 不管控 HDMI 输入、投屏、恢复出厂等电视以外的画面来源。</view>
-        <view class="text gap-16">· 演示模式下数据保存在本机；连接服务器后统一由自建后端存储，可在「连接服务器」中切换与重置。</view>
+        <view class="text gap-16">· 家庭数据统一存放在自有服务端，仅本人账号可访问；注销账号会一并删除。</view>
         <view class="text gap-16">· 首次使用会弹出微信官方隐私授权弹窗，可在下方随时查看《小程序用户隐私保护指引》。</view>
       </view>
       <button class="btn btn-plain btn-block" style="margin-top:20rpx" bindtap="openPrivacyContract">查看隐私保护指引</button>

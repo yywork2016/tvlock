@@ -1,26 +1,22 @@
 package api
 
 import (
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
+	"kidslock/server/internal/realtime"
 	"kidslock/server/internal/store"
 )
 
 // 家长掌控端接口：与 utils/api.js 一一对应，返回体统一走 response.go 信封。
-
-func pinHash(familyID, pin string) string {
-	sum := sha256.Sum256([]byte(familyID + ":" + pin))
-	return hex.EncodeToString(sum[:])
-}
 
 func notFoundOrInternal(c *gin.Context, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
@@ -79,11 +75,19 @@ func (h *Handler) getPIN(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	ok(c, gin.H{"enabled": settings.PINHash != "", "length": 6})
+	locked := pinLockedFor(settings)
+	ok(c, gin.H{
+		"enabled":            settings.PINHash != "",
+		"length":             6,
+		"locked":             locked > 0,
+		"retry_after":        int(locked.Seconds()),
+		"remaining_attempts": pinRemainingAttempts(settings),
+	})
 }
 
 type pinReq struct {
-	PIN string `json:"pin"`
+	PIN    string `json:"pin"`
+	OldPIN string `json:"old_pin"`
 }
 
 func validPIN(pin string) bool {
@@ -98,6 +102,57 @@ func validPIN(pin string) bool {
 	return true
 }
 
+// checkPIN 校验当前 PIN。兼容老库的单轮摘要，命中后由调用方改写成新 verifier。
+func checkPIN(familyID, pin, stored string) bool {
+	if stored == "" {
+		return true
+	}
+	if verifyPINVerifier(pin, stored) {
+		return true
+	}
+	legacy := legacyPINHash(familyID, pin)
+	return subtle.ConstantTimeCompare([]byte(legacy), []byte(stored)) == 1
+}
+
+type pinCheck int
+
+const (
+	pinOK pinCheck = iota
+	pinWrong
+	pinLocked
+)
+
+// checkPINAttempt 校验当前 PIN 并维护失败计数。
+// 返回剩余可试次数与锁定剩余时长，由调用方决定是回 200、403 还是 429。
+func (h *Handler) checkPINAttempt(c *gin.Context, familyID string, settings *store.FamilySettings, pin string) (pinCheck, int, time.Duration) {
+	if locked := pinLockedFor(settings); locked > 0 {
+		return pinLocked, 0, locked
+	}
+	if settings.PINHash == "" || checkPIN(familyID, pin, settings.PINHash) {
+		if settings.PINFailCount > 0 || settings.PINLockedUntil != "" {
+			_ = h.st.ResetPINFailures(familyID)
+		}
+		return pinOK, maxPINAttempts, 0
+	}
+	failures := settings.PINFailCount + 1
+	if failures >= maxPINAttempts {
+		lockUntil := store.TS(store.Now().Add(pinLockPeriod))
+		_ = h.st.RecordPINFailure(familyID, 0, lockUntil)
+		h.audit("parent", h.userFromCtx(c), "family.pin.locked", familyID, nil, c.ClientIP())
+		return pinLocked, 0, pinLockPeriod
+	}
+	_ = h.st.RecordPINFailure(familyID, failures, "")
+	return pinWrong, maxPINAttempts - failures, 0
+}
+
+func lockMessage(d time.Duration) string {
+	minutes := int(d.Minutes())
+	if minutes < 1 {
+		minutes = 1
+	}
+	return fmt.Sprintf("PIN 已锁定，请 %d 分钟后再试", minutes)
+}
+
 func (h *Handler) setPIN(c *gin.Context) {
 	var req pinReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -109,33 +164,65 @@ func (h *Handler) setPIN(c *gin.Context) {
 		fail(c, badRequest("PIN 必须为 6 位数字"))
 		return
 	}
-	hash := ""
-	if pin != "" {
-		hash = pinHash(h.familyFromCtx(c), pin)
-	}
-	if err := h.st.SetPIN(h.familyFromCtx(c), hash); err != nil {
+	familyID := h.familyFromCtx(c)
+	settings, err := h.st.FamilySettings(familyID)
+	if err != nil {
 		fail(c, err)
 		return
 	}
-	h.audit("parent", h.userFromCtx(c), "family.pin.update", h.familyFromCtx(c), nil, c.ClientIP())
-	ok(c, gin.H{"enabled": hash != ""})
+	// 已设置 PIN 时，改或删都必须先验旧 PIN：孩子拿到家长手机也改不掉。
+	if settings.PINHash != "" {
+		switch result, remaining, locked := h.checkPINAttempt(c, familyID, settings, strings.TrimSpace(req.OldPIN)); result {
+		case pinLocked:
+			fail(c, tooMany(lockMessage(locked)))
+			return
+		case pinWrong:
+			fail(c, forbidden(fmt.Sprintf("原 PIN 不正确，还可尝试 %d 次", remaining)))
+			return
+		}
+	}
+	verifier := ""
+	if pin != "" {
+		verifier, err = makePINVerifier(pin)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+	}
+	if err := h.st.SetPIN(familyID, verifier); err != nil {
+		fail(c, err)
+		return
+	}
+	// 手机与电视共用一套 PIN：改完立即同步到家庭下所有设备。
+	if err := h.st.SetFamilyDevicePINVerifier(familyID, verifier); err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "family.pin.update", familyID, nil, c.ClientIP())
+	ok(c, gin.H{"enabled": verifier != ""})
 }
 
 func (h *Handler) verifyPIN(c *gin.Context) {
 	var req pinReq
 	_ = c.ShouldBindJSON(&req)
-	settings, err := h.st.FamilySettings(h.familyFromCtx(c))
+	familyID := h.familyFromCtx(c)
+	settings, err := h.st.FamilySettings(familyID)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	if settings.PINHash == "" {
-		ok(c, gin.H{"valid": true, "skipped": true})
+		ok(c, gin.H{"valid": true, "skipped": true, "remaining_attempts": maxPINAttempts})
 		return
 	}
-	candidate := pinHash(h.familyFromCtx(c), strings.TrimSpace(req.PIN))
-	matched := subtle.ConstantTimeCompare([]byte(candidate), []byte(settings.PINHash)) == 1
-	ok(c, gin.H{"valid": matched, "skipped": false})
+	switch result, remaining, locked := h.checkPINAttempt(c, familyID, settings, strings.TrimSpace(req.PIN)); result {
+	case pinLocked:
+		fail(c, tooMany(lockMessage(locked)))
+	case pinWrong:
+		ok(c, gin.H{"valid": false, "skipped": false, "remaining_attempts": remaining})
+	default:
+		ok(c, gin.H{"valid": true, "skipped": false, "remaining_attempts": maxPINAttempts})
+	}
 }
 
 var subscriptionPlans = []gin.H{
@@ -364,19 +451,53 @@ func (r parentQuestionReq) validate() (store.QuestionInput, error) {
 
 func (h *Handler) listParentQuestions(c *gin.Context) {
 	grade, _ := strconv.Atoi(c.Query("grade"))
+	page, _ := strconv.Atoi(c.Query("page"))
+	pageSize, _ := strconv.Atoi(c.Query("page_size"))
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	if page <= 0 {
+		page = 1
+	}
 	filter := store.ParentQuestionFilter{
 		FamilyID: h.familyFromCtx(c),
 		Source:   c.Query("source"),
 		Subject:  c.Query("subject"),
 		Grade:    grade,
 		Keyword:  c.Query("keyword"),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	total, err := h.st.CountParentQuestions(filter)
+	if err != nil {
+		fail(c, err)
+		return
 	}
 	items, err := h.st.ListParentQuestions(filter)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	ok(c, gin.H{"items": items, "total": len(items)})
+	ok(c, gin.H{
+		"items":     items,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+		"has_more":  page*pageSize < total,
+	})
+}
+
+// getParentQuestion 按 ID 取单题，编辑页与详情页不再依赖列表遍历。
+func (h *Handler) getParentQuestion(c *gin.Context) {
+	q, err := h.st.ParentQuestion(h.familyFromCtx(c), c.Param("id"))
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	ok(c, q)
 }
 
 // listCustomQuestions 是 /v1/custom-questions 的语义别名，等价于 /v1/questions?source=custom。
@@ -545,4 +666,49 @@ func (h *Handler) listCommands(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"items": items, "total": len(items)})
+}
+
+// ---------------------------------------------------------------------------
+// 账号注销（方案 §07 APP-15）
+// ---------------------------------------------------------------------------
+
+// deleteAccount 注销账号：要求二次确认文案 + 现有 PIN，
+// 解绑全部电视并删除该家庭的所有数据后返回；客户端随即清本地会话。
+func (h *Handler) deleteAccount(c *gin.Context) {
+	var req struct {
+		Confirm string `json:"confirm"`
+		PIN     string `json:"pin"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	if strings.TrimSpace(req.Confirm) != "注销" {
+		fail(c, badRequest("请输入「注销」以确认"))
+		return
+	}
+	familyID := h.familyFromCtx(c)
+	settings, err := h.st.FamilySettings(familyID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if settings.PINHash != "" {
+		switch result, _, locked := h.checkPINAttempt(c, familyID, settings, strings.TrimSpace(req.PIN)); result {
+		case pinLocked:
+			fail(c, tooMany(lockMessage(locked)))
+			return
+		case pinWrong:
+			fail(c, forbidden("家长 PIN 不正确"))
+			return
+		}
+	}
+	devices, _ := h.st.DevicesByFamily(familyID)
+	if err := h.st.DeleteAccount(h.userFromCtx(c)); err != nil {
+		fail(c, err)
+		return
+	}
+	for i := range devices {
+		h.hub.Send(devices[i].ID, realtime.Message{Type: "device.revoked", ServerTime: store.TS(store.Now())})
+		h.hub.DisconnectDevice(devices[i].ID)
+	}
+	h.audit("parent", h.userFromCtx(c), "account.delete", familyID, nil, c.ClientIP())
+	ok(c, gin.H{"status": "deleted"})
 }

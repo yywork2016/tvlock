@@ -285,6 +285,8 @@ function normalizeQuestion(item) {
   };
 }
 
+// 题库分页：返回 { items, total, page, page_size, has_more }。
+// 方案内置 2000+ 题，一次性拉全量既慢又占内存，列表页按页取。
 async function listQuestions(params) {
   const options = params || {};
   const query = {};
@@ -292,12 +294,22 @@ async function listQuestions(params) {
   if (options.subject) query.subject = options.subject;
   if (options.grade !== undefined && options.grade !== null && options.grade !== '') query.grade = options.grade;
   if (options.keyword) query.keyword = options.keyword;
+  if (options.page) query.page = options.page;
+  if (options.page_size) query.page_size = options.page_size;
   const data = await request({ path: '/v1/questions', data: query });
-  let items = (data.items || []).map(normalizeQuestion);
-  // 后端 builtin 语义为「所有非家庭自定义题」，这里统一成页面的两类标签。
-  if (options.source === 'builtin') items = items.filter(item => item.source === 'builtin');
-  if (options.source === 'custom') items = items.filter(item => item.source === 'custom');
-  return items;
+  return {
+    // 后端 builtin 语义为「所有非家庭自定义题」，页面统一展示为一类。
+    items: (data.items || []).map(normalizeQuestion),
+    total: typeof data.total === 'number' ? data.total : (data.items || []).length,
+    page: data.page || 1,
+    page_size: data.page_size || (data.items || []).length,
+    has_more: !!data.has_more,
+  };
+}
+
+async function getQuestion(id) {
+  const data = await request({ path: '/v1/questions/' + encodeURIComponent(id) });
+  return normalizeQuestion(data);
 }
 
 function questionBody(payload) {
@@ -409,12 +421,19 @@ function getPin() {
   return request({ path: '/v1/family/pin' });
 }
 
-function setPin(pin) {
-  return request({ path: '/v1/family/pin', method: 'PUT', data: { pin } });
+function setPin(pin, oldPin) {
+  const data = { pin };
+  if (oldPin) data.old_pin = oldPin;
+  return request({ path: '/v1/family/pin', method: 'PUT', data });
 }
 
 function verifyPin(pin) {
   return request({ path: '/v1/family/pin/verify', method: 'POST', data: { pin } });
+}
+
+// 注销账号：二次确认文案 + 现有 PIN，服务端级联清理并解绑全部设备。
+function deleteAccount(confirmText, pin) {
+  return request({ path: '/v1/account', method: 'DELETE', data: { confirm: confirmText, pin: pin || '' } });
 }
 
 function getSubscription() {
@@ -438,6 +457,7 @@ module.exports = {
   saveChild,
   removeChild,
   listQuestions,
+  getQuestion,
   saveQuestion,
   removeQuestion,
   toggleQuestion,
@@ -448,5 +468,6 @@ module.exports = {
   getPin,
   setPin,
   verifyPin,
+  deleteAccount,
   getSubscription,
 };

@@ -221,6 +221,13 @@ class DeviceLink(
             if (remote.defaultChildId.isNotEmpty()) {
                 config.defaultChildId = remote.defaultChildId
             }
+            // 家长在手机上设的 PIN 直接覆盖本地：手机与电视必须是一套口令，
+            // 否则断网时家长在电视上根本解不开。空值表示家长关闭了 PIN。
+            if (remote.pinVerifier.isNotEmpty() && remote.pinVerifier != config.pinVerifier) {
+                config.pinVerifier = remote.pinVerifier
+                config.pinFailCount = 0
+                config.pinLockUntil = 0L
+            }
             mainHandler.post { AppGraph.session.onChildrenUpdated() }
         } catch (e: Exception) {
             // 配置拉不到时用本地设置继续工作，不阻塞锁屏。

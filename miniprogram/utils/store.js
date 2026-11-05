@@ -7,8 +7,10 @@ const mock = require('./mock.js');
 const api = require('./api.js');
 const { KEYS, setReauthHandler } = require('./request.js');
 
+// 默认直连正式服务端：演示数据只作为开发调试开关，藏在「关于与诊断」里，
+// 避免提审包一打开就是本地假家庭/假设备（方案 §07 提审要求）。
 const DEFAULT_CONNECTION = {
-  mode: 'demo',
+  mode: 'server',
   baseUrl: 'http://127.0.0.1:8080',
 };
 
@@ -26,6 +28,7 @@ const REMOTE_METHODS = [
   'saveChild',
   'removeChild',
   'listQuestions',
+  'getQuestion',
   'saveQuestion',
   'removeQuestion',
   'toggleQuestion',
@@ -36,6 +39,7 @@ const REMOTE_METHODS = [
   'getPin',
   'setPin',
   'verifyPin',
+  'deleteAccount',
   'getSubscription',
 ];
 
@@ -132,12 +136,12 @@ function setConnection(next) {
 }
 
 function getBadge() {
-  return isDemo() ? '演示数据' : '已连接服务器';
+  return isDemo() ? '本地预览' : '已连接服务器';
 }
 
 function getLocalDataNotice() {
   return isDemo()
-    ? '当前为演示数据，所有操作保存在本机'
+    ? '当前为本地预览数据，仅用于开发调试'
     : '设备、题库、错题与报表均来自服务器，状态变更实时推送';
 }
 
@@ -246,6 +250,7 @@ module.exports = {
     return result;
   },
   listQuestions: function () { return call('listQuestions', arguments[0]); },
+  getQuestion: function () { return call('getQuestion', arguments[0]); },
   saveQuestion: function () { return call('saveQuestion', arguments[0]); },
   removeQuestion: function () { return call('removeQuestion', arguments[0]); },
   toggleQuestion: function () { return call('toggleQuestion', arguments[0]); },
@@ -255,8 +260,19 @@ module.exports = {
   recentAttempts: function () { return call('recentAttempts', arguments[0], arguments[1]); },
   listCommands: function () { return call('listCommands', arguments[0]); },
   getPin: function () { return call('getPin'); },
-  setPin: function () { return call('setPin', arguments[0]); },
+  setPin: function () { return call('setPin', arguments[0], arguments[1]); },
   verifyPin: function () { return call('verifyPin', arguments[0]); },
+  deleteAccount: async function () {
+    const result = await call('deleteAccount', arguments[0], arguments[1]);
+    session = null;
+    loginPromise = null;
+    try {
+      wx.removeStorageSync(KEYS.session);
+    } catch (error) {
+      // 忽略
+    }
+    return result;
+  },
   getSubscription: function () { return call('getSubscription'); },
   resetDemo: async function () {
     const result = await call('resetDemo');

@@ -35,8 +35,8 @@ Page({
     try {
       let question = null;
       if (this.data.id) {
-        const list = await store.listQuestions({ source: 'custom' });
-        question = list.find(item => item.id === this.data.id) || null;
+        // 按 ID 直取，题库分页后不能再靠列表遍历找单题。
+        question = await store.getQuestion(this.data.id).catch(() => null);
         if (!question) {
           this.setData({ loading: false, error: '题目不存在或已被删除' });
           return;

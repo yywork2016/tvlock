@@ -338,6 +338,47 @@ func (s *Store) ClearPinnedQuestion(deviceID string) {
 	_, _ = s.DB.Exec(`UPDATE device_configs SET pinned_question_id = NULL WHERE device_id = ?`, deviceID)
 }
 
+// SetDevicePINVerifier 把家长 PIN 的 verifier 写到设备上，供电视离线校验。
+func (s *Store) SetDevicePINVerifier(deviceID, verifier string) error {
+	_, err := s.DB.Exec(`UPDATE devices SET pin_verifier = ? WHERE id = ?`, nullIfEmptyPIN(verifier), deviceID)
+	return err
+}
+
+// SetFamilyDevicePINVerifier 让家庭下所有设备与手机端同一套 PIN。
+// verifier 为空表示家长关闭了 PIN，需要一并清空，避免电视继续用旧口令。
+// 同时推进配置版本号：电视靠心跳比对 version 才会重新拉配置，
+// 否则改完 PIN 要等下一次配置变更才生效。
+func (s *Store) SetFamilyDevicePINVerifier(familyID, verifier string) error {
+	if _, err := s.DB.Exec(`UPDATE devices SET pin_verifier = ? WHERE family_id = ?`,
+		nullIfEmptyPIN(verifier), familyID); err != nil {
+		return err
+	}
+	_, err := s.DB.Exec(`UPDATE device_configs SET version = version + 1, updated_at = ?
+		WHERE device_id IN (SELECT id FROM devices WHERE family_id = ?)`,
+		TS(Now()), familyID)
+	return err
+}
+
+// FamilyPINVerifier 取家庭 PIN 的 verifier，配对完成后立即下发给新设备。
+func (s *Store) FamilyPINVerifier(familyID string) (string, error) {
+	var verifier sql.NullString
+	err := s.DB.QueryRow(`SELECT pin_hash FROM family_settings WHERE family_id = ?`, familyID).Scan(&verifier)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return verifier.String, nil
+}
+
+func nullIfEmptyPIN(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
 func boolInt(v bool) int {
 	if v {
 		return 1

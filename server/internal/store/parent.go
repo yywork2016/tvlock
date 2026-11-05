@@ -18,16 +18,19 @@ import (
 // ---------------------------------------------------------------------------
 
 type FamilySettings struct {
-	FamilyID  string `json:"family_id"`
-	PINHash   string `json:"-"`
-	Plan      string `json:"plan"`
-	UpdatedAt string `json:"updated_at"`
+	FamilyID       string `json:"family_id"`
+	PINHash        string `json:"-"`
+	Plan           string `json:"plan"`
+	PINFailCount   int    `json:"-"`
+	PINLockedUntil string `json:"-"`
+	UpdatedAt      string `json:"updated_at"`
 }
 
 func (s *Store) FamilySettings(familyID string) (*FamilySettings, error) {
 	f := &FamilySettings{FamilyID: familyID, Plan: "free"}
-	err := s.DB.QueryRow(`SELECT pin_hash, plan, updated_at FROM family_settings WHERE family_id = ?`, familyID).
-		Scan(&f.PINHash, &f.Plan, &f.UpdatedAt)
+	err := s.DB.QueryRow(`SELECT pin_hash, plan, pin_fail_count, pin_locked_until, updated_at
+		FROM family_settings WHERE family_id = ?`, familyID).
+		Scan(&f.PINHash, &f.Plan, &f.PINFailCount, &f.PINLockedUntil, &f.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return f, nil
 	}
@@ -41,9 +44,25 @@ func (s *Store) FamilySettings(familyID string) (*FamilySettings, error) {
 }
 
 func (s *Store) SetPIN(familyID, pinHash string) error {
-	_, err := s.DB.Exec(`INSERT INTO family_settings (family_id, pin_hash, plan, updated_at) VALUES (?, ?, 'free', ?)
-		ON CONFLICT(family_id) DO UPDATE SET pin_hash = excluded.pin_hash, updated_at = excluded.updated_at`,
+	// 改 PIN 时把失败计数与锁定一并清零：新口令不该继承旧口令的惩罚。
+	_, err := s.DB.Exec(`INSERT INTO family_settings (family_id, pin_hash, plan, pin_fail_count, pin_locked_until, updated_at)
+		VALUES (?, ?, 'free', 0, '', ?)
+		ON CONFLICT(family_id) DO UPDATE SET pin_hash = excluded.pin_hash,
+			pin_fail_count = 0, pin_locked_until = '', updated_at = excluded.updated_at`,
 		familyID, pinHash, TS(Now()))
+	return err
+}
+
+// RecordPINFailure 累加失败次数；达到上限时写入锁定截止时间并清零计数。
+func (s *Store) RecordPINFailure(familyID string, failures int, lockedUntil string) error {
+	_, err := s.DB.Exec(`UPDATE family_settings SET pin_fail_count = ?, pin_locked_until = ?, updated_at = ?
+		WHERE family_id = ?`, failures, lockedUntil, TS(Now()), familyID)
+	return err
+}
+
+func (s *Store) ResetPINFailures(familyID string) error {
+	_, err := s.DB.Exec(`UPDATE family_settings SET pin_fail_count = 0, pin_locked_until = ''
+		WHERE family_id = ?`, familyID)
 	return err
 }
 
@@ -138,10 +157,13 @@ type ParentQuestionFilter struct {
 	Subject  string
 	Grade    int
 	Keyword  string
+	// PageSize > 0 时分页返回；0 表示不分页（运营后台 / 历史调用）。
+	Page     int
+	PageSize int
 }
 
-// ListParentQuestions 返回「运营/内置题 + 本家庭自定义题」的并集，软删除题不返回。
-func (s *Store) ListParentQuestions(f ParentQuestionFilter) ([]Question, error) {
+// parentQuestionWhere 把筛选条件翻译成 WHERE 子句，分页与计数共用一份，避免两边口径漂移。
+func parentQuestionWhere(f ParentQuestionFilter) (string, []any) {
 	conds := []string{"(family_id IS NULL OR family_id = ?)", "status != 'deleted'"}
 	args := []any{f.FamilyID}
 	switch f.Source {
@@ -167,8 +189,30 @@ func (s *Store) ListParentQuestions(f ParentQuestionFilter) ([]Question, error) 
 		conds = append(conds, "stem LIKE ?")
 		args = append(args, "%"+kw+"%")
 	}
-	query := `SELECT ` + questionColumns + ` FROM questions WHERE ` + strings.Join(conds, " AND ") +
+	return strings.Join(conds, " AND "), args
+}
+
+// CountParentQuestions 返回筛选条件下的总条数，供列表分页与「共 N 题」展示。
+func (s *Store) CountParentQuestions(f ParentQuestionFilter) (int, error) {
+	where, args := parentQuestionWhere(f)
+	var total int
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM questions WHERE `+where, args...).Scan(&total)
+	return total, err
+}
+
+// ListParentQuestions 返回「运营/内置题 + 本家庭自定义题」的并集，软删除题不返回。
+func (s *Store) ListParentQuestions(f ParentQuestionFilter) ([]Question, error) {
+	where, args := parentQuestionWhere(f)
+	query := `SELECT ` + questionColumns + ` FROM questions WHERE ` + where +
 		` ORDER BY CASE WHEN source = 'custom' THEN 0 ELSE 1 END, created_at DESC`
+	if f.PageSize > 0 {
+		page := f.Page
+		if page < 1 {
+			page = 1
+		}
+		query += ` LIMIT ? OFFSET ?`
+		args = append(args, f.PageSize, (page-1)*f.PageSize)
+	}
 	rows, err := s.DB.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -184,6 +228,22 @@ func (s *Store) ListParentQuestions(f ParentQuestionFilter) ([]Question, error) 
 		out = append(out, *q)
 	}
 	return out, rows.Err()
+}
+
+// ParentQuestion 按 ID 取一道「本家庭自定义题或内置题」，跨家庭一律视为不存在。
+// 分页后不能再靠列表遍历找单题，编辑页改为直接拉取。
+func (s *Store) ParentQuestion(familyID, id string) (*Question, error) {
+	q, err := s.QuestionByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if q.Status == "deleted" {
+		return nil, sql.ErrNoRows
+	}
+	if q.FamilyID != nil && *q.FamilyID != familyID {
+		return nil, sql.ErrNoRows
+	}
+	return q, nil
 }
 
 func (s *Store) CreateCustomQuestion(familyID string, in QuestionInput) (*Question, error) {
@@ -489,4 +549,57 @@ func (s *Store) ListCommandsByDevice(deviceID string, limit int) ([]Command, err
 		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+// DeleteAccount 注销账号：按方案 §07 APP-15 二次确认后解绑全部设备并清空个人数据。
+//
+// 只删属于该用户家庭的数据，不动内置题库（family_id 为空）与运营审计日志。
+func (s *Store) DeleteAccount(userID string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var familyID string
+	err = tx.QueryRow(`SELECT id FROM families WHERE owner_id = ?`, userID).Scan(&familyID)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if err == nil {
+		children := `SELECT id FROM children WHERE family_id = ?`
+		devices := `SELECT id FROM devices WHERE family_id = ?`
+		scoped := []struct{ query, arg string }{
+			{`DELETE FROM attempts WHERE child_id IN (` + children + `)`, familyID},
+			{`DELETE FROM question_serves WHERE child_id IN (` + children + `)`, familyID},
+			{`DELETE FROM wrong_questions WHERE child_id IN (` + children + `)`, familyID},
+			{`DELETE FROM watch_sessions WHERE child_id IN (` + children + `)`, familyID},
+			{`DELETE FROM daily_usage WHERE child_id IN (` + children + `)`, familyID},
+			{`DELETE FROM device_configs WHERE device_id IN (` + devices + `)`, familyID},
+			{`DELETE FROM device_children WHERE device_id IN (` + devices + `)`, familyID},
+			{`DELETE FROM device_states WHERE device_id IN (` + devices + `)`, familyID},
+			{`DELETE FROM commands WHERE device_id IN (` + devices + `)`, familyID},
+			{`DELETE FROM pairing_codes WHERE device_id IN (` + devices + `)`, familyID},
+		}
+		for _, item := range scoped {
+			if _, err := tx.Exec(item.query, item.arg); err != nil {
+				return err
+			}
+		}
+		for _, query := range []string{
+			`DELETE FROM questions WHERE family_id = ?`,
+			`DELETE FROM children WHERE family_id = ?`,
+			`DELETE FROM devices WHERE family_id = ?`,
+			`DELETE FROM family_settings WHERE family_id = ?`,
+			`DELETE FROM families WHERE id = ?`,
+		} {
+			if _, err := tx.Exec(query, familyID); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM users WHERE id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

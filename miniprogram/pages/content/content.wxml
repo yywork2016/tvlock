@@ -15,6 +15,15 @@
   </view>
 
   <block wx:else>
+    <view wx:if="{{devices.length > 1}}" class="card card--tight">
+      <view class="row row--between">
+        <view class="small">配置目标电视</view>
+        <picker range="{{devices}}" range-key="label" value="{{deviceIndex}}" bindchange="onDeviceChange">
+          <view class="section-action">{{deviceName}} ▾</view>
+        </picker>
+      </view>
+    </view>
+
     <view class="card card--tight">
       <view class="row row--between">
         <view class="title">解锁与反馈规则</view>

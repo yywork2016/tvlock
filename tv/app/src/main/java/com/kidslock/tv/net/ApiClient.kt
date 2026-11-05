@@ -58,7 +58,9 @@ data class DeviceConfig(
     val updatedAt: String,
     /** 家长端维护的真实孩子档案；绑定后以它为准，取题与上报都要带 child_id。 */
     val children: List<RemoteChild>,
-    val defaultChildId: String
+    val defaultChildId: String,
+    /** 家长 PIN 的加盐 verifier（与手机端同一套 PIN）；为空表示未设置。 */
+    val pinVerifier: String
 )
 
 /** 服务端下发的孩子档案（只保留电视端需要的字段）。 */
@@ -261,7 +263,8 @@ class ApiClient(private val config: ConfigStore) {
             version = data.optInt("version"),
             updatedAt = data.optString("updated_at"),
             children = children,
-            defaultChildId = data.optString("default_child_id")
+            defaultChildId = data.optString("default_child_id"),
+            pinVerifier = data.optString("pin_verifier")
         )
     }
 

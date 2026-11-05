@@ -1,50 +1,43 @@
 <view class="page">
-  <view class="title-xl gap-8">连接服务器</view>
-  <view class="sub gap-24">切换数据来源，或指向本项目的 Go 服务端</view>
+  <view class="title-xl gap-8">关于与诊断</view>
+  <view class="sub gap-24">产品信息、服务连接状态与隐私说明</view>
 
   <view class="card">
-    <view class="title gap-8">数据来源</view>
-    <view class="sub gap-16">开发预览默认使用本机演示数据；切换到服务器后全部走自建 Go 服务与实时推送</view>
-    <view>
-      <view wx:for="{{modeChips}}" wx:key="key" class="chip {{mode == item.key ? 'chip--on' : ''}}" bindtap="onModeTap" data-key="{{item.key}}">{{item.name}}</view>
-    </view>
-  </view>
-
-  <view class="card">
-    <view class="field">
-      <view class="field-label">服务端地址</view>
-      <input class="input" type="text" placeholder="http://127.0.0.1:8080" value="{{baseUrl}}" bindinput="onBaseUrlInput" disabled="{{mode != 'server'}}" />
-      <view class="field-hint">正式服务：http://127.0.0.1:8080（80 端口）。当前为 HTTP，真机预览需在小程序后台配置 request/socket 合法域名；上线前请换成 HTTPS。</view>
-    </view>
-    <view class="row">
-      <button class="btn btn-primary grow gap-12" bindtap="save" disabled="{{saving}}">保存并切换</button>
-      <button class="btn btn-plain grow" bindtap="testConnection">测试连接</button>
-    </view>
-    <view wx:if="{{testResult}}" class="hint" style="margin-top:20rpx">{{testResult}}</view>
-  </view>
-
-  <view class="card">
-    <view class="title gap-8">接口对接现状</view>
+    <view class="kv"><text class="kv-key">产品</text><text class="kv-value">先答后看 · 家长掌控端</text></view>
     <view class="divider"></view>
-    <view class="kv"><text class="kv-key">微信登录</text><text class="badge badge--ok">已实现（未配置 AppID 时回退 dev-login）</text></view>
-    <view class="kv"><text class="kv-key">设备列表 / 详情 / 解绑 / 配对</text><text class="badge badge--ok">已实现</text></view>
-    <view class="kv"><text class="kv-key">配置 / 家长指令与回执</text><text class="badge badge--ok">已实现</text></view>
-    <view class="kv"><text class="kv-key">家庭 / 孩子档案 / PIN</text><text class="badge badge--ok">已实现</text></view>
-    <view class="kv"><text class="kv-key">自定义题 / 内置题库</text><text class="badge badge--ok">已实现</text></view>
-    <view class="kv"><text class="kv-key">错题本 / 报表 / 订阅</text><text class="badge badge--ok">已实现</text></view>
-    <view class="kv"><text class="kv-key">家长侧状态长连接</text><text class="badge badge--ok">已实现</text></view>
-    <view class="hint" style="margin-top:20rpx">连接服务器后全部业务数据来自后端；设备状态、指令回执和内容变更通过 WebSocket 实时推送，断线自动重连，并保留轮询兜底。真机请使用 wss:// 并配置 socket 合法域名；开发者工具可勾选「不校验合法域名」。</view>
+    <view class="kv"><text class="kv-key">版本</text><text class="kv-value">v0.1.0</text></view>
+    <view class="kv"><text class="kv-key">服务连接</text><text class="kv-value">{{connectionLabel}}</text></view>
+    <view class="kv"><text class="kv-key">家长端接口</text><text class="kv-value">{{mode == 'server' ? '已连通' : '未连接'}}</text></view>
+    <view class="hint" style="margin-top:16rpx">设备、题库、错题与报表均存放在家庭自有服务端；状态变更通过长连接推送，断线自动重连并轮询兜底。</view>
   </view>
 
-  <view class="card card--tight" bindtap="resetDemo">
-    <view class="row row--between">
+  <view class="card">
+    <view class="title gap-8">隐私与数据</view>
+    <view class="sub gap-16">只采集孩子昵称、年级、答题与观看时长，用于生成学习报告与解锁规则；不采集位置、通讯录、人脸，也不上传电视画面。</view>
+    <button class="btn btn-plain btn-block" bindtap="openPrivacyContract">查看隐私保护指引</button>
+  </view>
+
+  <!-- 开发者选项：连点版本号 7 次才会出现，提审包默认不可见。 -->
+  <block wx:if="{{devMode}}">
+    <view class="card">
+      <view class="title gap-8">开发者选项</view>
+      <view class="sub gap-16">仅用于本地联调。发布版本请保持「连接服务器」。</view>
       <view>
-        <view class="text strong">重置演示数据</view>
-        <view class="small">恢复初始家庭、设备、题目与错题</view>
+        <view wx:for="{{modeChips}}" wx:key="key" class="chip {{mode == item.key ? 'chip--on' : ''}}" bindtap="onModeTap" data-key="{{item.key}}">{{item.name}}</view>
       </view>
-      <text class="list-arrow">›</text>
+      <view class="field" style="margin-top:20rpx">
+        <view class="field-label">服务端地址</view>
+        <input class="input" type="text" placeholder="https://api.example.com" value="{{baseUrl}}" bindinput="onBaseUrlInput" disabled="{{mode != 'server'}}" />
+        <view class="field-hint">真机需在小程序后台配置 request/socket 合法域名；正式环境必须为 HTTPS。</view>
+      </view>
+      <view class="row">
+        <button class="btn btn-primary grow gap-12" bindtap="save" disabled="{{saving}}">保存并切换</button>
+        <button class="btn btn-plain grow" bindtap="testConnection">测试连接</button>
+      </view>
+      <view wx:if="{{testResult}}" class="hint" style="margin-top:20rpx">{{testResult}}</view>
+      <button class="btn btn-plain btn-block" style="margin-top:20rpx" bindtap="resetDemo">重置本地预览数据</button>
     </view>
-  </view>
+  </block>
 
-  <view class="hint">先答后看 · 家长掌控端 v0.1.0 · 原生微信小程序工程</view>
+  <view class="hint" bindtap="onVersionTap">先答后看 · 家长掌控端 v0.1.0</view>
 </view>

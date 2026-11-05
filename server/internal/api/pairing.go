@@ -183,6 +183,10 @@ func (h *Handler) pairDevice(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 配对完成后立刻把家长 PIN 同步到这台电视，避免「手机上设了 PIN 电视上无效」。
+	if verifier, err := h.st.FamilyPINVerifier(familyID); err == nil && verifier != "" {
+		_ = h.st.SetDevicePINVerifier(device.ID, verifier)
+	}
 	if err := h.st.MarkPairingBound(pairing.ID, deviceToken); err != nil {
 		fail(c, err)
 		return

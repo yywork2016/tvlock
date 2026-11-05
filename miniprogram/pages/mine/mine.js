@@ -19,14 +19,21 @@ Page({
     planText: '免费版',
     subscription: null,
     sheet: { visible: false, type: '' },
+    pinOldInput: '',
     pinInput: '',
+    pinConfirmInput: '',
+    confirmInput: '',
+    submitting: false,
   },
 
   onShow() {
     const app = getApp();
     if (app && app.globalData && app.globalData.openSubscription) {
       app.globalData.openSubscription = false;
-      this.setData({ sheet: { visible: true, type: 'subscription' }, pinInput: '' });
+      this.setData({
+        sheet: { visible: true, type: 'subscription' },
+        pinOldInput: '', pinInput: '', pinConfirmInput: '', confirmInput: '',
+      });
     }
     this.refresh();
   },
@@ -89,24 +96,94 @@ Page({
 
   openSheet(event) {
     const type = event.currentTarget.dataset.type;
-    this.setData({ sheet: { visible: true, type }, pinInput: '' });
+    this.setData({
+      sheet: { visible: true, type },
+      pinOldInput: '', pinInput: '', pinConfirmInput: '', confirmInput: '',
+    });
   },
 
   closeSheet() {
     this.setData({ 'sheet.visible': false });
   },
 
+  onPinOldInput(event) {
+    this.setData({ pinOldInput: event.detail.value });
+  },
+
   onPinInput(event) {
     this.setData({ pinInput: event.detail.value });
   },
 
+  onPinConfirmInput(event) {
+    this.setData({ pinConfirmInput: event.detail.value });
+  },
+
+  onConfirmInput(event) {
+    this.setData({ confirmInput: event.detail.value });
+  },
+
   async savePin() {
+    const oldPin = String(this.data.pinOldInput || '').trim();
+    const pin = String(this.data.pinInput || '').trim();
+    const confirm = String(this.data.pinConfirmInput || '').trim();
+    if (!/^\d{6}$/.test(pin)) {
+      wx.showToast({ title: '新 PIN 需为 6 位数字', icon: 'none' });
+      return;
+    }
+    if (pin !== confirm) {
+      wx.showToast({ title: '两次输入不一致', icon: 'none' });
+      return;
+    }
+    if (this.data.pinEnabled && !/^\d{6}$/.test(oldPin)) {
+      wx.showToast({ title: '请输入当前 PIN', icon: 'none' });
+      return;
+    }
+    this.setData({ submitting: true });
     try {
-      await store.setPin(this.data.pinInput);
-      this.setData({ 'sheet.visible': false, pinEnabled: true });
-      wx.showToast({ title: '家长 PIN 已设置', icon: 'success' });
+      await store.setPin(pin, oldPin);
+      this.setData({ submitting: false, 'sheet.visible': false, pinEnabled: true });
+      wx.showToast({ title: '家长 PIN 已保存', icon: 'success' });
     } catch (error) {
+      this.setData({ submitting: false });
       wx.showToast({ title: error.message || '设置失败', icon: 'none' });
+    }
+  },
+
+  // 关闭 PIN 同样要验旧 PIN，避免孩子直接关掉。
+  async disablePin() {
+    const oldPin = String(this.data.pinOldInput || '').trim();
+    if (!/^\d{6}$/.test(oldPin)) {
+      wx.showToast({ title: '请输入当前 PIN', icon: 'none' });
+      return;
+    }
+    this.setData({ submitting: true });
+    try {
+      await store.setPin('', oldPin);
+      this.setData({ submitting: false, 'sheet.visible': false, pinEnabled: false });
+      wx.showToast({ title: '已关闭家长 PIN', icon: 'success' });
+    } catch (error) {
+      this.setData({ submitting: false });
+      wx.showToast({ title: error.message || '关闭失败', icon: 'none' });
+    }
+  },
+
+  // 注销账号：输入「注销」+ 现有 PIN，服务端级联删除并解绑全部电视。
+  async confirmDeleteAccount() {
+    const text = String(this.data.confirmInput || '').trim();
+    if (text !== '注销') {
+      wx.showToast({ title: '请输入「注销」确认', icon: 'none' });
+      return;
+    }
+    const pin = String(this.data.pinOldInput || '').trim();
+    this.setData({ submitting: true });
+    try {
+      await store.deleteAccount('注销', pin);
+      this.setData({ submitting: false, 'sheet.visible': false });
+      wx.showToast({ title: '账号已注销', icon: 'success' });
+      setTimeout(() => wx.reLaunch({ url: '/pages/index/index' }), 600);
+    } catch (error) {
+      this.setData({ submitting: false });
+      wx.showToast({ title: error.message || '注销失败', icon: 'none' });
     }
   },
 

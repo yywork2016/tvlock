@@ -75,10 +75,6 @@ Page({
     this.setData({ childId: event.currentTarget.dataset.id });
   },
 
-  fillDemo() {
-    this.setData({ code: '246810', token: '', scannedText: '演示配对码已填入', error: '' });
-  },
-
   async submit() {
     const code = String(this.data.code || '').trim();
     const token = String(this.data.token || '').trim();
@@ -98,6 +94,22 @@ Page({
         child_id: this.data.childId,
         device_name: this.data.deviceName || '客厅电视',
       });
+      this.setData({ pairing: false });
+      // 绑定完成即提示设置家长 PIN：不设 PIN 时，解绑与改规则都不受保护。
+      const pin = await store.getPin().catch(() => ({ enabled: true }));
+      if (!pin.enabled) {
+        wx.showModal({
+          title: '绑定成功',
+          content: '建议立即设置 6 位家长 PIN：解绑电视、修改规则时都要校验，手机与电视共用同一套。',
+          confirmText: '去设置',
+          cancelText: '稍后',
+          success: res => {
+            if (res.confirm) wx.switchTab({ url: '/pages/mine/mine' });
+            else wx.switchTab({ url: '/pages/index/index' });
+          },
+        });
+        return;
+      }
       wx.showToast({ title: '绑定成功', icon: 'success' });
       setTimeout(() => wx.switchTab({ url: '/pages/index/index' }), 700);
     } catch (error) {

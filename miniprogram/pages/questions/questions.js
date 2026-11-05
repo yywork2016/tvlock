@@ -10,8 +10,13 @@ Page({
     subjectChips: [],
     activeSubject: '',
     items: [],
+    total: 0,
+    hasMore: false,
+    loadingMore: false,
     detail: { visible: false },
   },
+
+  PAGE_SIZE: 20,
 
   onLoad(options) {
     this.setData({ source: options.source === 'builtin' ? 'builtin' : 'custom' });
@@ -21,31 +26,57 @@ Page({
     this.refresh();
   },
 
+  // 题库规模按方案是 2000+ 题，滚动到底继续取下一页。
+  onReachBottom() {
+    if (!this.data.hasMore || this.data.loadingMore || this.data.loading) return;
+    this.loadPage(this.data.page + 1);
+  },
+
   async refresh() {
     this.setData({ loading: true, error: '' });
+    const chips = [{ key: '', name: '全部科目' }].concat(SUBJECTS.map(item => ({ key: item.key, name: item.name })));
+    this.setData({
+      subjectChips: chips.map(item => Object.assign({}, item, { on: item.key === this.data.activeSubject })),
+    });
+    await this.loadPage(1);
+  },
+
+  page: 0,
+
+  async loadPage(page) {
+    const append = page > 1;
+    this.setData(append ? { loadingMore: true } : { loading: true, error: '' });
     try {
-      const items = await store.listQuestions({ source: this.data.source, subject: this.data.activeSubject });
-      const chips = [{ key: '', name: '全部科目' }].concat(SUBJECTS.map(item => ({ key: item.key, name: item.name })));
+      const result = await store.listQuestions({
+        source: this.data.source,
+        subject: this.data.activeSubject,
+        page,
+        page_size: this.PAGE_SIZE,
+      });
+      const mapped = result.items.map(item => ({
+        id: item.id,
+        stem: item.stem,
+        source: item.source,
+        subject_name: fmt.subjectName(item.subject),
+        grade_name: fmt.gradeName(item.grade),
+        difficulty_name: fmt.difficultyName(item.difficulty),
+        type_label: item.type === 'judge' ? '判断' : '单选',
+        status: item.status,
+        status_label: item.status === 'active' ? '已启用' : '已停用',
+        options: item.options || [],
+        correct_index: item.correct_index,
+        explanation: item.explanation || '暂无解析',
+      }));
       this.setData({
         loading: false,
-        subjectChips: chips.map(item => Object.assign({}, item, { on: item.key === this.data.activeSubject })),
-        items: items.map(item => ({
-          id: item.id,
-          stem: item.stem,
-          source: item.source,
-          subject_name: fmt.subjectName(item.subject),
-          grade_name: fmt.gradeName(item.grade),
-          difficulty_name: fmt.difficultyName(item.difficulty),
-          type_label: item.type === 'judge' ? '判断' : '单选',
-          status: item.status,
-          status_label: item.status === 'active' ? '已启用' : '已停用',
-          options: item.options || [],
-          correct_index: item.correct_index,
-          explanation: item.explanation || '暂无解析',
-        })),
+        loadingMore: false,
+        page: result.page,
+        total: result.total,
+        hasMore: result.has_more,
+        items: append ? this.data.items.concat(mapped) : mapped,
       });
     } catch (error) {
-      this.setData({ loading: false, error: error.message || '加载失败' });
+      this.setData({ loading: false, loadingMore: false, error: error.message || '加载失败' });
     }
   },
 

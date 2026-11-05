@@ -107,6 +107,21 @@ Page({
   },
 
   async confirmUnbind() {
+    if (!this.data.pinEnabled) {
+      // 没有 PIN 时解绑等于「零门槛」，先引导家长补上口令再回来操作。
+      wx.showModal({
+        title: '请先设置家长 PIN',
+        content: '解绑电视需要校验家长 PIN。当前尚未设置，先去「我的 - 家长 PIN」设一个 6 位数字。',
+        confirmText: '去设置',
+        success: res => {
+          if (res.confirm) {
+            this.setData({ 'sheet.visible': false });
+            wx.switchTab({ url: '/pages/mine/mine' });
+          }
+        },
+      });
+      return;
+    }
     if (this.data.pinEnabled) {
       try {
         const result = await store.verifyPin(this.data.sheet.pin);

@@ -8,11 +8,15 @@ import javax.crypto.spec.PBEKeySpec
 
 /**
  * 家长 PIN 的离线校验：加盐 PBKDF2，不保存明文。
- * 后续家长端改 PIN 时只下发新的 verifier。
+ *
+ * 编码格式 `迭代次数:salt(base64):hash(base64)` 与服务端 `internal/api/pin.go`
+ * 完全一致，因此家长端设置的 PIN（服务端生成 verifier）可以直接在这台电视上校验，
+ * 反过来本地设置的 PIN 也能被服务端识别——一套口令，断网也能解锁。
  */
 object PinHasher {
 
-    private const val ITERATIONS = 10000
+    /** 与服务端保持一致；校验时以 verifier 里携带的次数为准。 */
+    private const val ITERATIONS = 20000
     private const val KEY_LENGTH = 256
 
     fun create(pin: String): String {

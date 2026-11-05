@@ -396,7 +396,23 @@ function listQuestions(params) {
     items = items.filter(item => item.stem.indexOf(keyword) >= 0);
   }
   items.sort((a, b) => (a.source === b.source ? 0 : a.source === 'custom' ? -1 : 1));
-  return delay(items.map(item => Object.assign({}, item)));
+  const total = items.length;
+  const pageSize = Number(options.page_size) > 0 ? Number(options.page_size) : total;
+  const page = Number(options.page) > 0 ? Number(options.page) : 1;
+  const start = (page - 1) * pageSize;
+  return delay({
+    items: items.slice(start, start + pageSize).map(item => Object.assign({}, item)),
+    total,
+    page,
+    page_size: pageSize,
+    has_more: start + pageSize < total,
+  });
+}
+
+function getQuestion(id) {
+  const hit = load().questions.find(item => item.id === id);
+  if (!hit) return Promise.reject(new Error('题目不存在或已被删除'));
+  return delay(Object.assign({}, hit));
 }
 
 function saveQuestion(payload) {
@@ -561,18 +577,36 @@ function getPin() {
   return delay({ enabled: !!data.pin, length: 6 });
 }
 
-function setPin(pin) {
+function setPin(pin, oldPin) {
   const value = String(pin || '').trim();
-  if (!/^\d{6}$/.test(value)) return Promise.reject(new Error('家长 PIN 应为 6 位数字'));
-  load().pin = value;
+  if (value && !/^\d{6}$/.test(value)) return Promise.reject(new Error('家长 PIN 应为 6 位数字'));
+  const data = load();
+  if (data.pin && data.pin !== String(oldPin || '').trim()) {
+    return Promise.reject(new Error('原 PIN 不正确'));
+  }
+  if (!data.pin && value) {
+    // 首次设置，直接写入
+  }
+  data.pin = value;
   persist();
-  return delay({ enabled: true });
+  return delay({ enabled: !!value });
 }
 
 function verifyPin(pin) {
   const data = load();
   if (!data.pin) return Promise.resolve({ valid: true, skipped: true });
   return delay({ valid: data.pin === String(pin || '').trim(), skipped: false });
+}
+
+function deleteAccount() {
+  const data = load();
+  data.pin = '';
+  data.devices = [];
+  data.children = [];
+  data.attempts = [];
+  data.wrongQuestions = [];
+  persist();
+  return delay({ status: 'deleted' });
 }
 
 function getSubscription() {
@@ -601,6 +635,7 @@ module.exports = {
   saveChild,
   removeChild,
   listQuestions,
+  getQuestion,
   saveQuestion,
   removeQuestion,
   toggleQuestion,
@@ -611,6 +646,7 @@ module.exports = {
   getPin,
   setPin,
   verifyPin,
+  deleteAccount,
   getSubscription,
   resetDemo,
 };

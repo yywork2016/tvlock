@@ -20,7 +20,7 @@
   <block wx:else>
     <view class="section-head">
       <text class="section-title">{{source == 'custom' ? '家庭题目' : '内置题目'}}</text>
-      <text class="muted">{{items.length}} 题</text>
+      <text class="muted">{{total}} 题</text>
     </view>
 
     <view wx:if="{{!items.length}}" class="card">
@@ -30,6 +30,8 @@
         <view class="empty-desc">{{source == 'custom' ? '点右下角「+」新建一道单选题或判断题' : '换个科目试试'}}</view>
       </view>
     </view>
+
+    <view wx:if="{{loadingMore}}" class="loading">正在加载更多…</view>
 
     <view class="card card--tight" wx:for="{{items}}" wx:key="id">
       <view bindtap="openDetail" data-id="{{item.id}}">

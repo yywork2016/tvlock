@@ -19,7 +19,6 @@
       <view class="field-hint">光线差或摄像头不可用时用这个；与二维码是同一条凭证</view>
     </view>
     <view wx:if="{{scannedText}}" class="hint">{{scannedText}}</view>
-    <view class="section-action" style="margin-top:16rpx" bindtap="fillDemo">没有电视？填入演示配对码</view>
   </view>
 
   <view class="card">
@@ -50,5 +49,5 @@
     <view class="text">5. 电视保存令牌、拉取配置，立即进入锁屏答题</view>
   </view>
 
-  <view class="hint hint--warn" style="margin-top:16rpx">开发预览阶段：任意 6 位数字都可完成演示绑定；连接真实服务器后以电视生成的凭证为准。</view>
+  <view class="hint" style="margin-top:16rpx">配对码由电视生成，10 分钟内有效；绑定后电视会立即进入锁屏答题。</view>
 </view>

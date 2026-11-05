@@ -89,6 +89,8 @@ func (h *Handler) Router() *gin.Engine {
 			parent.GET("/devices/:id/commands", h.listCommands)
 			parent.GET("/commands/:id", h.getCommand)
 
+			parent.DELETE("/account", h.deleteAccount)
+
 			parent.GET("/family", h.getFamily)
 			parent.PUT("/family", h.putFamily)
 			parent.GET("/family/pin", h.getPIN)
@@ -101,6 +103,7 @@ func (h *Handler) Router() *gin.Engine {
 			parent.DELETE("/children/:id", h.deleteChild)
 
 			parent.GET("/questions", h.listParentQuestions)
+			parent.GET("/questions/:id", h.getParentQuestion)
 			parent.GET("/custom-questions", h.listCustomQuestions)
 			parent.POST("/custom-questions", h.createCustomQuestion)
 			parent.PUT("/custom-questions/:id", h.updateCustomQuestion)

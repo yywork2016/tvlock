@@ -218,6 +218,8 @@ CREATE TABLE IF NOT EXISTS family_settings (
     family_id   TEXT PRIMARY KEY,
     pin_hash    TEXT NOT NULL DEFAULT '',
     plan        TEXT NOT NULL DEFAULT 'free',
+    pin_fail_count   INTEGER NOT NULL DEFAULT 0,
+    pin_locked_until TEXT NOT NULL DEFAULT '',
     updated_at  TEXT NOT NULL
 );
 
