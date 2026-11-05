@@ -181,6 +181,8 @@
       <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
         <view class="text gap-16">· 儿童数据最小化：只记录昵称、年级、答题与观看时长，不采集位置、通讯录、人脸。</view>
         <view class="text gap-16">· TV 端永不显示账号密码，仅通过扫码配对获得设备令牌。</view>
+        <view class="text gap-16">· 电视端家长入口不出现在屏幕上：长按遥控器「菜单」键 5 秒，再输入本页设置的家长 PIN。</view>
+        <view class="text gap-16">· 电视首次安装请开启四项授权：悬浮窗、使用情况访问、无障碍服务、设备管理员（防止被卸载）。</view>
         <view class="text gap-16">· 不管控 HDMI 输入、投屏、恢复出厂等电视以外的画面来源。</view>
         <view class="text gap-16">· 家庭数据统一存放在自有服务端，仅本人账号可访问；注销账号会一并删除。</view>
         <view class="text gap-16">· 首次使用会弹出微信官方隐私授权弹窗，可在下方随时查看《小程序用户隐私保护指引》。</view>

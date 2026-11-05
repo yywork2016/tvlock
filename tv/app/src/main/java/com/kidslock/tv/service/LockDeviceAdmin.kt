@@ -1,0 +1,41 @@
+package com.kidslock.tv.service
+
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import com.kidslock.tv.core.AuditLog
+
+/**
+ * 设备管理员（方案 §TV-09 / §TV-13 防卸载）。
+ *
+ * 激活后系统不允许直接卸载应用，必须先到「设置 → 安全 → 设备管理员」取消激活，
+ * 而取消这一步要过系统确认页；孩子随手点两下是卸不掉的。
+ * 这里不申请任何远程控制类策略，只保留 force-lock 以符合最低权限原则。
+ */
+class LockDeviceAdmin : DeviceAdminReceiver() {
+
+    companion object {
+        fun component(context: Context): ComponentName =
+            ComponentName(context.applicationContext, LockDeviceAdmin::class.java)
+
+        fun isActive(context: Context): Boolean {
+            val manager = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+            return runCatching { manager.isAdminActive(component(context)) }.getOrDefault(false)
+        }
+
+        /** 部分 TV ROM 裁掉了设备管理员；没有对应系统服务时只降级提示，不阻塞使用。 */
+        fun isSupported(context: Context): Boolean =
+            context.getSystemService(DevicePolicyManager::class.java) != null && isActive(context) ||
+                context.getSystemService(DevicePolicyManager::class.java) != null
+    }
+
+    override fun onEnabled(context: Context, intent: Intent) {
+        AuditLog.record("device_admin_enabled")
+    }
+
+    override fun onDisabled(context: Context, intent: Intent) {
+        AuditLog.record("device_admin_disabled")
+    }
+}

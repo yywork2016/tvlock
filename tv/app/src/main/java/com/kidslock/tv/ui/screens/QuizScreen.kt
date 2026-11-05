@@ -136,8 +136,10 @@ fun QuizScreen(
                     fontSize = 14.sp,
                     color = if (ui.notice != null) KidsLockColors.amber else KidsLockColors.muted
                 )
+                // 家长入口刻意不在这里提示（方案 §TV-10「普通操作不可见入口」）：
+                // 孩子看不到入口，也就不会去试着按。家长侧引导在配对页与小程序里。
                 Text(
-                    text = "长按菜单键 5 秒可进入家长设置",
+                    text = "方向键选择，OK 键确认",
                     fontSize = 12.sp,
                     color = KidsLockColors.muted
                 )

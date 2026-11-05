@@ -71,8 +71,9 @@ fun TodayEndScreen(
             focusRequester = requester,
             onClick = onParentPin
         )
+        // 不下发「长按菜单键」之类的提示：入口对普通操作不可见（方案 §TV-10）。
         Text(
-            text = "长按菜单键 5 秒也可以进入家长设置",
+            text = "需要更多时间？家长可以在手机上调整或临时解锁。",
             fontSize = 13.sp,
             color = KidsLockColors.muted
         )

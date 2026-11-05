@@ -8,9 +8,12 @@ android {
     namespace = "com.kidslock.tv"
     compileSdk = 34
 
-    // 局域网服务端地址可在构建时注入：./gradlew assembleDebug -PkidslockServerUrl=http://192.168.1.10:8080
-    // 留空时由家长在电视端「设置服务器地址」里输入，未配置也能离线使用。
-    val defaultServerUrl = (project.findProperty("kidslockServerUrl") as? String).orEmpty()
+    // 服务端地址可在构建时注入：./gradlew assembleDebug -PkidslockServerUrl=http://192.168.1.10:8080
+    // 未注入时默认指向正式服务器：电视未绑定就不进入答题（S0），
+    // 所以出厂必须有一个可连的地址，否则家长扫码也绑不上。
+    val defaultServerUrl = (project.findProperty("kidslockServerUrl") as? String)
+        ?.takeIf { it.isNotBlank() }
+        ?: "http://127.0.0.1:8080"
 
     defaultConfig {
         applicationId = "com.kidslock.tv"

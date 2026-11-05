@@ -40,7 +40,9 @@ fun ParentGateOverlay(
     hasPin: Boolean,
     errorText: String?,
     onCancel: () -> Unit,
-    onSubmit: (String) -> Unit
+    onSubmit: (String) -> Unit,
+    /** 非空时只展示说明，不出现键盘（例如 PIN 只能由手机端下发）。 */
+    blockedMessage: String? = null
 ) {
     var input by remember { mutableStateOf("") }
     val firstRequester = remember { FocusRequester() }
@@ -71,15 +73,20 @@ fun ParentGateOverlay(
                 color = KidsLockColors.text
             )
             Text(
-                text = if (hasPin) {
-                    "方向键移动，OK 键输入；连续 5 次错误将锁定 10 分钟。"
-                } else {
-                    "首次使用，请设置 6 位家长 PIN；之后用于退出锁屏、暂停保护。"
+                text = when {
+                    blockedMessage != null -> blockedMessage
+                    hasPin -> "方向键移动，OK 键输入；连续 5 次错误将锁定 10 分钟。"
+                    else -> "请先在家长小程序设置 6 位 PIN，设置后会同步到这台电视。"
                 },
                 fontSize = 12.sp,
                 color = KidsLockColors.muted,
                 textAlign = TextAlign.Center
             )
+
+            if (blockedMessage != null) {
+                TvButton(text = "关闭", onClick = onCancel)
+                return@Column
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(6) { index ->
@@ -166,7 +173,7 @@ private fun PinKey(
     }
 }
 
-/** 家长设置面板：配对码、网络、今日用量、暂停/恢复、临时解锁、恢复默认。 */
+/** 家长设置面板：配对码、网络、今日用量、四项授权、暂停/恢复、临时解锁、恢复默认、审计。 */
 @Composable
 fun ParentPanelScreen(
     pairingCode: String,
@@ -177,12 +184,17 @@ fun ParentPanelScreen(
     dailyLimitSeconds: Int,
     parentPaused: Boolean,
     overlayGranted: Boolean,
+    accessibilityGranted: Boolean,
+    deviceAdminActive: Boolean,
+    auditLines: List<String>,
     onRefreshCode: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onTempUnlock: () -> Unit,
     onResetSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onActivateDeviceAdmin: () -> Unit,
     onClose: () -> Unit
 ) {
     val closeRequester = remember { FocusRequester() }
@@ -219,9 +231,11 @@ fun ParentPanelScreen(
                 InfoBox("网络", if (online) "已连接" else "未连接", 18.sp)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                InfoBox("client_id", clientId, 12.sp, width = 300.dp)
-                InfoBox("悬浮窗权限", if (overlayGranted) "已开启" else "未开启", 16.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                InfoBox("client_id", clientId, 12.sp, width = 240.dp)
+                InfoBox("悬浮窗", if (overlayGranted) "已开启" else "未开启", 15.sp, width = 140.dp)
+                InfoBox("无障碍", if (accessibilityGranted) "已开启" else "未开启", 15.sp, width = 140.dp)
+                InfoBox("防卸载", if (deviceAdminActive) "已激活" else "未激活", 15.sp, width = 140.dp)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -239,14 +253,26 @@ fun ParentPanelScreen(
                 if (!overlayGranted) {
                     TvButton(text = "开启悬浮窗权限", onClick = onOpenOverlaySettings)
                 }
+                if (!accessibilityGranted) {
+                    TvButton(text = "开启无障碍守卫", onClick = onOpenAccessibilitySettings)
+                }
+                if (!deviceAdminActive) {
+                    TvButton(text = "开启防卸载", onClick = onActivateDeviceAdmin)
+                }
                 TvButton(text = "退出设置", primary = true, focusRequester = closeRequester, onClick = onClose)
             }
 
-            Text(
-                text = "所有进入与退出都会写入本地审计日志。",
-                fontSize = 12.sp,
-                color = KidsLockColors.muted
-            )
+            // 方案 §TV-10：入口不可见，但进出都要留痕，家长在面板里能直接看到。
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = "最近操作审计", fontSize = 12.sp, color = KidsLockColors.muted)
+                if (auditLines.isEmpty()) {
+                    Text(text = "暂无记录", fontSize = 11.sp, color = KidsLockColors.muted)
+                } else {
+                    auditLines.take(4).forEach { line ->
+                        Text(text = line, fontSize = 11.sp, color = KidsLockColors.muted)
+                    }
+                }
+            }
         }
     }
 }

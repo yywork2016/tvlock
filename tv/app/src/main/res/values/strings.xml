@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">锁屏小课堂</string>
+    <string name="accessibility_service_label">锁屏小课堂 · 防退出守护</string>
+    <string name="accessibility_service_description">锁定期间拦截返回键，并在孩子切到其他应用时立刻把锁屏页面重新盖回前台。仅监听窗口切换，不读取屏幕内容、不采集输入。</string>
+    <string name="device_admin_description">激活后可防止孩子直接卸载「锁屏小课堂」。应用不会锁定屏幕、不会清除数据，也不会上传任何信息；家长随时可在系统设置中取消激活。</string>
 </resources>

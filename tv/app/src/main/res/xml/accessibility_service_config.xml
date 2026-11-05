@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  锁屏守护的无障碍配置（方案 §TV-09 第 ② 项）：
+  - 只关心窗口切换事件，不做文本朗读，不读取任何输入内容；
+  - flagRequestFilterKeyEvents 用于锁定期间消费返回键与感知 HOME 键；
+  - notificationTimeout 压到 100ms，前台一变就能收到回调。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagRequestFilterKeyEvents"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.kidslock.tv.ui.LockActivity" />

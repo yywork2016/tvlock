@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  设备管理员策略（方案 §TV-13 防卸载）。
+  只申请 force-lock：激活后系统不允许直接卸载本应用，
+  且不授予任何远程锁定 / 擦除数据的能力。
+-->
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-policies>
+        <force-lock />
+    </uses-policies>
+</device-admin>

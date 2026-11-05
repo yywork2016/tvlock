@@ -33,6 +33,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kidslock.tv.R
 import com.kidslock.tv.core.AppGraph
+import com.kidslock.tv.core.AuditLog
 import com.kidslock.tv.core.LockPhase
 import com.kidslock.tv.ui.LockActivity
 import java.util.Locale
@@ -53,8 +54,18 @@ class LockOverlayService : Service() {
         private const val REASSERT_THROTTLE_MILLIS = 2000L
         private const val BLOCKER_FALLBACK_MILLIS = 3000L
         private const val USAGE_POLL_EVERY_TICKS = 4
+        private const val FOREGROUND_WINDOW_MILLIS = 60_000L
+        private const val COVERAGE_WARN_MILLIS = 1500L
         private const val REMAINING_MODE_LAST_MINUTE = 1
         private const val REMAINING_MODE_NEVER = 2
+
+        /**
+         * 无障碍服务一旦开启，窗口切换会主动通知我们，
+         * 此时把节流压到 500ms、兜底从 3s 降到 1.2s，
+         * 覆盖耗时从「秒级」变成「几百毫秒」；没开启则维持保守值。
+         */
+        private const val A11Y_REASSERT_THROTTLE_MILLIS = 500L
+        private const val A11Y_BLOCKER_FALLBACK_MILLIS = 1200L
 
         fun start(context: Context, fromBoot: Boolean = false) {
             val intent = Intent(context, LockOverlayService::class.java)
@@ -79,6 +90,9 @@ class LockOverlayService : Service() {
     private var lastLaunchAttemptMillis = 0L
     private var pendingAttemptAt = 0L
     private var usagePollCounter = 0
+
+    /** 检测到「锁屏被切走」的时刻，用于统计实际覆盖耗时（方案 §TV-06）。 */
+    private var coverageStartAt = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -161,6 +175,7 @@ class LockOverlayService : Service() {
 
     /** 供 Activity 在 HOME/息屏/失焦时请求尽快重新覆盖。 */
     fun requestReassert(reason: String, delayMillis: Long = 0L) {
+        if (AppGraph.session.ui.value.phase != LockPhase.UNLOCKED) recordCoverageLatency()
         mainHandler.postDelayed({
             if (AppGraph.isReassertSuppressed()) return@postDelayed
             if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return@postDelayed
@@ -175,10 +190,23 @@ class LockOverlayService : Service() {
             removeBlocker()
             updateChip(ui.remainingSeconds)
             pendingAttemptAt = 0L
+            coverageStartAt = 0L
         } else {
             removeChip()
+            if (AppGraph.lockActivityVisible) finishCoverageLatency()
             ensureLockSurface()
         }
+    }
+
+    private fun recordCoverageLatency() {
+        if (coverageStartAt == 0L) coverageStartAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun finishCoverageLatency() {
+        if (coverageStartAt <= 0L) return
+        val cost = SystemClock.elapsedRealtime() - coverageStartAt
+        coverageStartAt = 0L
+        if (cost > COVERAGE_WARN_MILLIS) AuditLog.record("cover_slow ${cost}ms")
     }
 
     private fun ensureLockSurface() {
@@ -191,14 +219,18 @@ class LockOverlayService : Service() {
             return
         }
 
+        val a11y = LockAccessibilityService.connected
+        val throttle = if (a11y) A11Y_REASSERT_THROTTLE_MILLIS else REASSERT_THROTTLE_MILLIS
+        val fallback = if (a11y) A11Y_BLOCKER_FALLBACK_MILLIS else BLOCKER_FALLBACK_MILLIS
+
         val now = SystemClock.elapsedRealtime()
-        if (now - lastLaunchAttemptMillis >= REASSERT_THROTTLE_MILLIS) {
+        if (now - lastLaunchAttemptMillis >= throttle) {
             lastLaunchAttemptMillis = now
             pendingAttemptAt = now
             launchLockActivity()
         }
 
-        if (pendingAttemptAt > 0L && now - pendingAttemptAt >= BLOCKER_FALLBACK_MILLIS) {
+        if (pendingAttemptAt > 0L && now - pendingAttemptAt >= fallback) {
             pendingAttemptAt = 0L
             showBlocker()
         }
@@ -348,23 +380,29 @@ class LockOverlayService : Service() {
     /** 有使用情况访问权限时，锁定态下前台不是本应用就立刻重新覆盖。 */
     private fun pollForegroundApp() {
         usagePollCounter += 1
-        if (usagePollCounter % USAGE_POLL_EVERY_TICKS != 0) return
+        // 无障碍已开启时窗口切换会实时回调，轮询只作低频兜底。
+        val every = if (LockAccessibilityService.connected) USAGE_POLL_EVERY_TICKS * 2 else USAGE_POLL_EVERY_TICKS
+        if (usagePollCounter % every != 0) return
         if (!hasUsageAccess()) return
         if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return
 
         val manager = getSystemService(UsageStatsManager::class.java) ?: return
         val now = System.currentTimeMillis()
-        val events = manager.queryEvents(now - 4000, now)
+        // 只看最近 4 秒会漏掉「孩子停在别的 App 里一直不动」的情况，
+        // 所以取 60 秒窗口里最后一个进入前台的包名，它才是当前前台。
+        val events = manager.queryEvents(now - FOREGROUND_WINDOW_MILLIS, now)
         val event = UsageEvents.Event()
         var foregroundPackage: String? = null
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                foregroundPackage = event.packageName
-            }
+            val type = event.eventType
+            val resumed = type == UsageEvents.Event.MOVE_TO_FOREGROUND ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && type == UsageEvents.Event.ACTIVITY_RESUMED)
+            if (resumed) foregroundPackage = event.packageName
         }
         if (foregroundPackage != null && foregroundPackage != packageName) {
             requestReassert("foreground_$foregroundPackage")
+            recordCoverageLatency()
         }
     }
 

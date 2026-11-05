@@ -2,6 +2,7 @@ package com.kidslock.tv.ui
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -34,9 +35,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.kidslock.tv.core.AppGraph
+import com.kidslock.tv.core.AuditLog
 import com.kidslock.tv.core.Children
 import com.kidslock.tv.core.LockPhase
 import com.kidslock.tv.session.PinResult
+import com.kidslock.tv.service.LockAccessibilityService
+import com.kidslock.tv.service.LockDeviceAdmin
 import com.kidslock.tv.service.LockOverlayService
 import com.kidslock.tv.ui.screens.ChildSelectScreen
 import com.kidslock.tv.ui.screens.ParentGateOverlay
@@ -63,6 +67,8 @@ class LockActivity : ComponentActivity() {
     private var pairingCode by mutableStateOf("")
     private var overlayGranted by mutableStateOf(false)
     private var usageGranted by mutableStateOf(false)
+    private var accessibilityGranted by mutableStateOf(false)
+    private var deviceAdminActive by mutableStateOf(false)
 
     private val menuHandler = Handler(Looper.getMainLooper())
     private val menuLongPress = Runnable { openParentGate(null) }
@@ -114,6 +120,7 @@ class LockActivity : ComponentActivity() {
 
     override fun onDestroy() {
         menuHandler.removeCallbacksAndMessages(null)
+        AppGraph.parentUiOpen = false
         super.onDestroy()
     }
 
@@ -147,6 +154,11 @@ class LockActivity : ComponentActivity() {
         val ui by AppGraph.session.ui.collectAsState()
         val linkState by AppGraph.link.state.collectAsState()
 
+        // 无障碍服务靠这个标记决定要不要吞返回键，家长开着面板时必须放行。
+        LaunchedEffect(parentGate, parentPanel) {
+            AppGraph.parentUiOpen = parentGate || parentPanel
+        }
+
         LaunchedEffect(ui.phase) {
             if (ui.phase == LockPhase.UNLOCKED) {
                 parentGate = false
@@ -168,8 +180,12 @@ class LockActivity : ComponentActivity() {
                     linkState = linkState,
                     overlayGranted = overlayGranted,
                     usageGranted = usageGranted,
+                    accessibilityGranted = accessibilityGranted,
+                    deviceAdminActive = deviceAdminActive,
                     onOpenOverlaySettings = { openOverlaySettings() },
                     onOpenUsageSettings = { openUsageSettings() },
+                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                    onActivateDeviceAdmin = { activateDeviceAdmin() },
                     onRefreshCode = {
                         if (AppGraph.api.isConfigured()) {
                             AppGraph.link.refreshTicket()
@@ -177,8 +193,7 @@ class LockActivity : ComponentActivity() {
                             pairingCode = AppGraph.config.rotatePairingCode()
                         }
                     },
-                    onConfigureServer = { value -> AppGraph.link.applyServerUrl(value) },
-                    onContinue = { AppGraph.session.completeLocalSetup() }
+                    onConfigureServer = { value -> AppGraph.link.applyServerUrl(value) }
                 )
 
                 LockPhase.CHILD_SELECT -> ChildSelectScreen(
@@ -208,11 +223,18 @@ class LockActivity : ComponentActivity() {
 
             if (parentGate) {
                 ParentGateOverlay(
-                    title = if (AppGraph.session.hasPin()) "请输入家长 PIN" else "设置家长 PIN",
+                    title = if (AppGraph.session.hasPin()) "请输入家长 PIN" else "家长 PIN 尚未设置",
                     hasPin = AppGraph.session.hasPin(),
                     errorText = gateError,
                     onCancel = { closeParentGate() },
-                    onSubmit = { pin -> handlePinSubmit(pin) }
+                    onSubmit = { pin -> handlePinSubmit(pin) },
+                    // 方案 §TV-10：PIN 只在手机端设置。绑定后电视端不再接受
+                    // 「就地新设 PIN」，否则孩子先设一个就能把家长挡在外面。
+                    blockedMessage = if (AppGraph.session.hasPin() || !AppGraph.config.isBound) {
+                        null
+                    } else {
+                        "请打开家长小程序「我的 → 家长 PIN」设置 6 位数字，设置后会自动同步到这台电视。"
+                    }
                 )
             } else if (parentPanel) {
                 ParentPanelScreen(
@@ -224,6 +246,9 @@ class LockActivity : ComponentActivity() {
                     dailyLimitSeconds = ui.dailyLimitSeconds,
                     parentPaused = AppGraph.config.parentPaused,
                     overlayGranted = overlayGranted,
+                    accessibilityGranted = accessibilityGranted,
+                    deviceAdminActive = deviceAdminActive,
+                    auditLines = AuditLog.recent(6),
                     onRefreshCode = { pairingCode = AppGraph.config.rotatePairingCode() },
                     onPause = {
                         AppGraph.session.pauseProtection()
@@ -237,9 +262,14 @@ class LockActivity : ComponentActivity() {
                         AppGraph.session.parentUnlock(10)
                         parentPanel = false
                     },
-                    onResetSettings = { AppGraph.session.resetSettings() },
+                    onResetSettings = {
+                        AuditLog.record("parent_reset_settings")
+                        AppGraph.session.resetSettings()
+                    },
                     onOpenOverlaySettings = { openOverlaySettings() },
-                    onClose = { parentPanel = false }
+                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                    onActivateDeviceAdmin = { activateDeviceAdmin() },
+                    onClose = { closeParentPanel() }
                 )
             }
         }
@@ -258,23 +288,40 @@ class LockActivity : ComponentActivity() {
         pendingChildId = childId
         gateError = null
         parentGate = true
+        // 方案 §TV-10：入口必须不可见，但每一次进入都要留痕。
+        AuditLog.record(if (childId != null) "parent_gate_switch_child" else "parent_gate_open")
     }
 
     private fun closeParentGate() {
+        if (parentGate) AuditLog.record("parent_gate_cancel")
         parentGate = false
         pendingChildId = null
         gateError = null
     }
 
+    private fun closeParentPanel() {
+        AuditLog.record("parent_panel_exit")
+        parentPanel = false
+    }
+
     private fun handlePinSubmit(pin: String) {
         if (!AppGraph.session.hasPin()) {
+            // 已绑定设备不接受本地设 PIN：等手机端下发，避免孩子抢设。
+            if (AppGraph.config.isBound) {
+                gateError = "PIN 需在家长小程序中设置"
+                return
+            }
             AppGraph.session.setPin(pin)
+            AuditLog.record("parent_pin_created_locally")
             finishGateSuccess()
             return
         }
         when (val result = AppGraph.session.verifyPin(pin)) {
             PinResult.Ok -> finishGateSuccess()
-            is PinResult.Wrong -> gateError = "PIN 错误，还有 ${result.attemptsLeft} 次机会"
+            is PinResult.Wrong -> {
+                AuditLog.record("parent_gate_wrong_pin")
+                gateError = "PIN 错误，还有 ${result.attemptsLeft} 次机会"
+            }
             is PinResult.LockedOut -> {
                 gateError = "错误次数过多，请 ${result.secondsLeft / 60 + 1} 分钟后再试"
             }
@@ -288,8 +335,10 @@ class LockActivity : ComponentActivity() {
         val childId = pendingChildId
         pendingChildId = null
         if (childId != null) {
+            AuditLog.record("parent_child_switched")
             AppGraph.session.chooseChild(childId)
         } else {
+            AuditLog.record("parent_panel_open")
             parentPanel = true
         }
     }
@@ -307,6 +356,8 @@ class LockActivity : ComponentActivity() {
             packageName
         )
         usageGranted = mode == AppOpsManager.MODE_ALLOWED
+        accessibilityGranted = LockAccessibilityService.isEnabled(this)
+        deviceAdminActive = LockDeviceAdmin.isActive(this)
     }
 
     private fun isOnline(): Boolean {
@@ -328,6 +379,28 @@ class LockActivity : ComponentActivity() {
     private fun openUsageSettings() {
         AppGraph.suppressReassert()
         runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+    }
+
+    /**
+     * 无障碍服务必须由用户在系统设置里手动开启（应用无法自行打开）。
+     * 跳转后暂停「重新覆盖」，否则设置页会被锁屏页立刻盖掉。
+     */
+    private fun openAccessibilitySettings() {
+        AppGraph.suppressReassert()
+        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+    }
+
+    /** 申请设备管理员：激活后系统不允许直接卸载本应用。 */
+    private fun activateDeviceAdmin() {
+        AppGraph.suppressReassert()
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, LockDeviceAdmin.component(this@LockActivity))
+            putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "激活后孩子无法直接卸载「锁屏小课堂」。应用不会锁屏、不会清除数据，家长可随时在系统设置中取消。"
+            )
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun hideSystemBars() {

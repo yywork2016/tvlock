@@ -40,7 +40,9 @@ import kotlinx.coroutines.delay
 
 /**
  * S0 配对页：展示服务端下发的一次性配对码 + 二维码，家长用小程序扫码或手输 6 位码。
- * 未配置服务器 / 断网时退化为纯本地码，仍可「先本地使用」进入锁屏。
+ *
+ * 这里不再提供「先本地使用」的兜底入口（方案 §TV-08：未绑定不进入答题）。
+ * 否则孩子只要清一次应用数据就能跳过配对，拿到一台不受家长管的电视。
  */
 @Composable
 fun PairingScreen(
@@ -49,11 +51,14 @@ fun PairingScreen(
     linkState: LinkState,
     overlayGranted: Boolean,
     usageGranted: Boolean,
+    accessibilityGranted: Boolean,
+    deviceAdminActive: Boolean,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onActivateDeviceAdmin: () -> Unit,
     onRefreshCode: () -> Unit,
-    onConfigureServer: (String) -> Unit,
-    onContinue: () -> Unit
+    onConfigureServer: (String) -> Unit
 ) {
     val continueRequester = remember { FocusRequester() }
     var showServerDialog by remember { mutableStateOf(false) }
@@ -100,7 +105,9 @@ fun PairingScreen(
             }
 
             Text(
-                text = linkState.message.ifEmpty { "首次使用：完成必要授权后，电视会立即进入答题锁屏。" },
+                text = linkState.message.ifEmpty {
+                    "首次使用：家长用小程序扫码绑定后，电视立即进入答题锁屏；建议把下面四项授权都开启。"
+                },
                 fontSize = 15.sp,
                 color = KidsLockColors.muted
             )
@@ -184,8 +191,18 @@ fun PairingScreen(
                         granted = usageGranted,
                         onAction = onOpenUsageSettings
                     )
+                    PermissionRow(
+                        label = "无障碍服务（锁定期拦返回键、秒级抢回前台）",
+                        granted = accessibilityGranted,
+                        onAction = onOpenAccessibilitySettings
+                    )
+                    PermissionRow(
+                        label = "设备管理员（防止孩子卸载本应用）",
+                        granted = deviceAdminActive,
+                        onAction = onActivateDeviceAdmin
+                    )
                     Text(
-                        text = "开机自启由系统广播完成，无需手动设置。部分品牌需要在设置中允许「显示在其他应用上层」。",
+                        text = "开机自启由系统广播完成，无需手动设置。四项里悬浮窗与无障碍最关键：前者负责盖住画面，后者负责把 BACK 键吞掉并在切走时立刻抢回前台。",
                         fontSize = 12.sp,
                         color = KidsLockColors.muted
                     )
@@ -194,6 +211,12 @@ fun PairingScreen(
                         fontSize = 12.sp,
                         color = KidsLockColors.muted
                     )
+                    // 家长入口在锁屏界面上完全不显示，所以把用法留在配对页这一次说明里。
+                    Text(
+                        text = "以后在电视前维护：长按遥控器「菜单」键 5 秒，输入家长 PIN 即可进入设置。该入口不会提示给孩子。",
+                        fontSize = 12.sp,
+                        color = KidsLockColors.amber
+                    )
                 }
             }
 
@@ -201,17 +224,24 @@ fun PairingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                TvButton(
-                    text = "先本地使用（进入锁屏）",
-                    primary = true,
-                    focusRequester = continueRequester,
-                    onClick = onContinue
-                )
                 Text(
-                    text = "进入后电视会立即锁定，答对题目才会放开观看。",
-                    fontSize = 13.sp,
-                    color = KidsLockColors.muted
+                    text = if (linkState.status == LinkStatus.BOUND) {
+                        "已绑定，正在同步家长配置…"
+                    } else {
+                        "等待家长扫码绑定：绑定成功后电视自动进入答题锁屏，无需在电视上做任何操作。"
+                    },
+                    fontSize = 14.sp,
+                    color = if (linkState.status == LinkStatus.BOUND) KidsLockColors.green else KidsLockColors.amber,
+                    modifier = Modifier.weight(1f)
                 )
+                if (linkState.status != LinkStatus.BOUND) {
+                    TvButton(
+                        text = "刷新配对码",
+                        primary = true,
+                        focusRequester = continueRequester,
+                        onClick = onRefreshCode
+                    )
+                }
             }
         }
 

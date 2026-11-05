@@ -28,6 +28,13 @@ object AppGraph {
     var lockActivityVisible: Boolean = false
     var suppressReassertUntil: Long = 0L
 
+    /**
+     * 家长面板 / PIN 键盘是否正开着。
+     * 无障碍服务靠它放行返回键，否则家长自己也没法退出面板。
+     */
+    @Volatile
+    var parentUiOpen: Boolean = false
+
     private lateinit var appContext: Context
 
     fun init(context: Context) {
@@ -40,6 +47,11 @@ object AppGraph {
         session = SessionController(config, quizEngine, remoteQuiz)
         link = DeviceLink(api, config, remoteQuiz)
     }
+
+    /** 供 Application 之外的组件（无障碍服务、广播）安全取用上下文。 */
+    fun isReady(): Boolean = this::config.isInitialized && this::session.isInitialized
+
+    fun contextOrNull(): Context? = if (this::config.isInitialized) appContext else null
 
     /** 由 Application 启动，保证锁屏页重建时配对/心跳不中断。 */
     fun startNetwork() {
