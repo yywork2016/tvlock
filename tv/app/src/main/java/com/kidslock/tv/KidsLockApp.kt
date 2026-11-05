@@ -15,6 +15,8 @@ class KidsLockApp : Application() {
         AppGraph.init(this)
         createNotificationChannel()
         WatchdogReceiver.schedule(this)
+        // 配对轮询 / 心跳 / WS 与 Application 同生命周期，不随锁屏页重建而中断。
+        AppGraph.startNetwork()
     }
 
     private fun createNotificationChannel() {

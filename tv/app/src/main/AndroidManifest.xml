@@ -9,6 +9,8 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- 与局域网 Go 服务端通信：配对、拉题、答题上报、心跳、WebSocket 指令 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -22,9 +24,11 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
+    <!-- M0 服务端跑在局域网 HTTP（ws://），公网化前必须改为 HTTPS/WSS 并收紧该配置 -->
     <application
         android:name=".KidsLockApp"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:banner="@drawable/tv_banner"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"

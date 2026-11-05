@@ -73,6 +73,7 @@ class LockActivity : ComponentActivity() {
         hideSystemBars()
 
         AppGraph.init(applicationContext)
+        AppGraph.startNetwork()
         pairingCode = AppGraph.config.currentPairingCode()
         refreshPermissions()
         requestNotificationPermission()
@@ -144,6 +145,7 @@ class LockActivity : ComponentActivity() {
     @Composable
     private fun LockContent() {
         val ui by AppGraph.session.ui.collectAsState()
+        val linkState by AppGraph.link.state.collectAsState()
 
         LaunchedEffect(ui.phase) {
             if (ui.phase == LockPhase.UNLOCKED) {
@@ -161,13 +163,21 @@ class LockActivity : ComponentActivity() {
         ) {
             when (ui.phase) {
                 LockPhase.PAIRING -> PairingScreen(
-                    code = pairingCode,
+                    code = linkState.code.takeIf { it.isNotEmpty() } ?: pairingCode,
                     clientId = AppGraph.config.clientId,
+                    linkState = linkState,
                     overlayGranted = overlayGranted,
                     usageGranted = usageGranted,
                     onOpenOverlaySettings = { openOverlaySettings() },
                     onOpenUsageSettings = { openUsageSettings() },
-                    onRefreshCode = { pairingCode = AppGraph.config.rotatePairingCode() },
+                    onRefreshCode = {
+                        if (AppGraph.api.isConfigured()) {
+                            AppGraph.link.refreshTicket()
+                        } else {
+                            pairingCode = AppGraph.config.rotatePairingCode()
+                        }
+                    },
+                    onConfigureServer = { value -> AppGraph.link.applyServerUrl(value) },
                     onContinue = { AppGraph.session.completeLocalSetup() }
                 )
 
@@ -206,7 +216,7 @@ class LockActivity : ComponentActivity() {
                 )
             } else if (parentPanel) {
                 ParentPanelScreen(
-                    pairingCode = pairingCode,
+                    pairingCode = linkState.code.takeIf { it.isNotEmpty() } ?: pairingCode,
                     clientId = AppGraph.config.clientId,
                     online = isOnline(),
                     childName = ui.child?.name,

@@ -2,6 +2,9 @@ package com.kidslock.tv.core
 
 import android.content.Context
 import android.os.SystemClock
+import com.kidslock.tv.net.ApiClient
+import com.kidslock.tv.net.DeviceLink
+import com.kidslock.tv.net.RemoteQuiz
 import com.kidslock.tv.service.LockOverlayService
 import com.kidslock.tv.session.SessionController
 
@@ -14,6 +17,12 @@ object AppGraph {
         private set
     lateinit var session: SessionController
         private set
+    lateinit var api: ApiClient
+        private set
+    lateinit var remoteQuiz: RemoteQuiz
+        private set
+    lateinit var link: DeviceLink
+        private set
 
     var service: LockOverlayService? = null
     var lockActivityVisible: Boolean = false
@@ -25,8 +34,16 @@ object AppGraph {
         if (this::config.isInitialized) return
         appContext = context.applicationContext
         config = ConfigStore(appContext)
+        api = ApiClient(config)
         quizEngine = QuizEngine(appContext, config)
-        session = SessionController(config, quizEngine)
+        remoteQuiz = RemoteQuiz(api, config)
+        session = SessionController(config, quizEngine, remoteQuiz)
+        link = DeviceLink(api, config, remoteQuiz)
+    }
+
+    /** 由 Application 启动，保证锁屏页重建时配对/心跳不中断。 */
+    fun startNetwork() {
+        if (this::link.isInitialized) link.start()
     }
 
     /** 锁屏页被切走或息屏后，请求服务尽快重新盖回来。 */

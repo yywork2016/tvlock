@@ -10,6 +10,8 @@ import com.kidslock.tv.core.PinHasher
 import com.kidslock.tv.core.QuizEngine
 import com.kidslock.tv.core.QuizQuestion
 import com.kidslock.tv.core.SessionUi
+import com.kidslock.tv.net.ApiClient
+import com.kidslock.tv.net.RemoteQuiz
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +33,8 @@ sealed class PinResult {
  */
 class SessionController(
     private val config: ConfigStore,
-    private val quizEngine: QuizEngine
+    private val quizEngine: QuizEngine,
+    private val remoteQuiz: RemoteQuiz? = null
 ) {
 
     private val _ui = MutableStateFlow(SessionUi())
@@ -62,6 +65,7 @@ class SessionController(
     private var dailyLimitBypassed = false
     private var started = false
     private var screenOffAt = 0L
+    private var questionShownAt = 0L
 
     /**
      * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
@@ -161,6 +165,17 @@ class SessionController(
             feedback = FeedbackKind.WRONG
             feedbackAt = now
         }
+        // 服务端题目异步上报；本地题不上报（服务端题库里没有对应 ID）。
+        if (current.serveId != null) {
+            remoteQuiz?.submit(
+                remoteQuiz.newAttempt(
+                    question = current,
+                    answerIndex = optionIndex,
+                    durationMs = (now - questionShownAt).coerceAtLeast(0L),
+                    answeredAt = ApiClient.nowServerTs()
+                )
+            )
+        }
         publish()
     }
 
@@ -232,6 +247,17 @@ class SessionController(
 
     fun resetSettings() {
         config.resetDefaults()
+        publish()
+    }
+
+    /** 家长解绑 / 服务端吊销设备：回到配对页重新等待绑定，不自动解锁。 */
+    fun onServerRevoked() {
+        config.setupDone = false
+        config.parentPaused = false
+        config.locked = true
+        phase = LockPhase.PAIRING
+        question = null
+        feedback = FeedbackKind.NONE
         publish()
     }
 
@@ -431,8 +457,10 @@ class SessionController(
             return
         }
         val easy = wrongCount >= EASY_MODE_WRONG_COUNT
-        val loaded = quizEngine.nextQuestion(childNow, easy)
+        // 在线题优先，取不到（断网 / 题库耗尽 / 未预取完成）立刻回退本地题库。
+        val loaded = remoteQuiz?.take() ?: quizEngine.nextQuestion(childNow, easy)
         question = loaded
+        questionShownAt = SystemClock.elapsedRealtime()
         notice = if (easy) "连续答错 8 次了，叫家长来帮一下吧" else null
         config.markSeen(loaded.id)
     }

@@ -8,12 +8,17 @@ android {
     namespace = "com.kidslock.tv"
     compileSdk = 34
 
+    // 局域网服务端地址可在构建时注入：./gradlew assembleDebug -PkidslockServerUrl=http://192.168.1.10:8080
+    // 留空时由家长在电视端「设置服务器地址」里输入，未配置也能离线使用。
+    val defaultServerUrl = (project.findProperty("kidslockServerUrl") as? String).orEmpty()
+
     defaultConfig {
         applicationId = "com.kidslock.tv"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
         versionName = "0.1.0-m0"
+        buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 
     buildTypes {
@@ -58,6 +63,11 @@ dependencies {
     implementation("androidx.compose.runtime:runtime")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // REST + WebSocket（服务端在局域网，TV 主动连）
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 配对二维码：只取 core 做矩阵编码，位图由本应用自己绘制，避免引入完整扫描库
+    implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

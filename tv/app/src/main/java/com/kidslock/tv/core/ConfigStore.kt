@@ -2,6 +2,7 @@ package com.kidslock.tv.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.kidslock.tv.BuildConfig
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -182,7 +183,84 @@ class ConfigStore(context: Context) {
         prefs.edit().putString(KEY_SEEN, json.toString()).apply()
     }
 
-    /** 配对码本地生成，5 分钟轮换；M0 仅做展示，不联网校验。 */
+    // ---------------- 服务端接入 ----------------
+
+    /** Go 服务端根地址，例如 http://192.168.1.10:8080；空串表示未配置、纯离线运行。 */
+    var serverBaseUrl: String
+        get() = prefs.getString(KEY_SERVER_URL, BuildConfig.SERVER_BASE_URL).orEmpty().trim().trimEnd('/')
+        set(value) {
+            prefs.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
+        }
+
+    /** 绑定成功后由 pairing-status 一次性下发；只存本机，服务端只存 sha256。 */
+    var deviceToken: String?
+        get() = prefs.getString(KEY_DEVICE_TOKEN, null)?.takeIf { it.isNotEmpty() }
+        set(value) {
+            prefs.edit().putString(KEY_DEVICE_TOKEN, value.orEmpty()).apply()
+        }
+
+    var deviceId: String?
+        get() = prefs.getString(KEY_DEVICE_ID, null)
+        set(value) {
+            prefs.edit().putString(KEY_DEVICE_ID, value.orEmpty()).apply()
+        }
+
+    val isBound: Boolean get() = !deviceToken.isNullOrEmpty()
+
+    /** 当前有效的配对令牌（TV 用它轮询 pairing-status）。 */
+    var pairingToken: String?
+        get() = prefs.getString(KEY_PAIRING_TOKEN, null)?.takeIf { it.isNotEmpty() }
+        set(value) {
+            prefs.edit().putString(KEY_PAIRING_TOKEN, value.orEmpty()).apply()
+        }
+
+    /** 服务端下发的 6 位配对码，未联网时用本地码兜底。 */
+    var serverPairingCode: String
+        get() = prefs.getString(KEY_SERVER_PAIRING_CODE, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_SERVER_PAIRING_CODE, value).apply()
+        }
+
+    /** 二维码内容（服务端 qr_payload，JSON 字符串）。 */
+    var pairingQrPayload: String
+        get() = prefs.getString(KEY_PAIRING_QR, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_PAIRING_QR, value).apply()
+        }
+
+    var pairingExpiresAt: Long
+        get() = prefs.getLong(KEY_PAIRING_TOKEN_EXPIRES, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_PAIRING_TOKEN_EXPIRES, value).apply()
+        }
+
+    var configVersion: Int
+        get() = prefs.getInt(KEY_CONFIG_VERSION, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_CONFIG_VERSION, value).apply()
+        }
+
+    /** 待补传的答题记录（JSON 数组），联网后批量上报。 */
+    var pendingAttempts: String
+        get() = prefs.getString(KEY_PENDING_ATTEMPTS, "[]").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_PENDING_ATTEMPTS, value).apply()
+        }
+
+    /** 解绑 / 设备被吊销时清空服务端身份，但不删除本地 PIN 与设置。 */
+    fun clearServerIdentity() {
+        prefs.edit()
+            .putString(KEY_DEVICE_TOKEN, "")
+            .putString(KEY_DEVICE_ID, "")
+            .putString(KEY_PAIRING_TOKEN, "")
+            .putString(KEY_SERVER_PAIRING_CODE, "")
+            .putString(KEY_PAIRING_QR, "")
+            .putLong(KEY_PAIRING_TOKEN_EXPIRES, 0L)
+            .putInt(KEY_CONFIG_VERSION, 0)
+            .apply()
+    }
+
+    /** 配对码本地生成，5 分钟轮换；未配置服务器时作为离线兜底展示。 */
     fun currentPairingCode(): String {
         val now = System.currentTimeMillis()
         val code = prefs.getString(KEY_PAIRING_CODE, null)
@@ -238,6 +316,16 @@ class ConfigStore(context: Context) {
         const val KEY_SEEN = "seen_questions"
         const val KEY_PAIRING_CODE = "pairing_code"
         const val KEY_PAIRING_EXPIRES = "pairing_code_expires"
+
+        const val KEY_SERVER_URL = "server_base_url"
+        const val KEY_DEVICE_TOKEN = "device_token"
+        const val KEY_DEVICE_ID = "device_id"
+        const val KEY_PAIRING_TOKEN = "pairing_token"
+        const val KEY_SERVER_PAIRING_CODE = "server_pairing_code"
+        const val KEY_PAIRING_QR = "pairing_qr_payload"
+        const val KEY_PAIRING_TOKEN_EXPIRES = "pairing_token_expires"
+        const val KEY_CONFIG_VERSION = "config_version"
+        const val KEY_PENDING_ATTEMPTS = "pending_attempts"
 
         const val DEFAULT_BASE_MINUTES = 10
         const val DEFAULT_DAILY_LIMIT = 60
