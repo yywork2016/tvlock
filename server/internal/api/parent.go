@@ -1,0 +1,514 @@
+package api
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"kidslock/server/internal/store"
+)
+
+// 家长掌控端接口：与 utils/api.js 一一对应，返回体统一走 response.go 信封。
+
+func pinHash(familyID, pin string) string {
+	sum := sha256.Sum256([]byte(familyID + ":" + pin))
+	return hex.EncodeToString(sum[:])
+}
+
+func notFoundOrInternal(c *gin.Context, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(c, notFound("记录不存在或不属于当前家庭"))
+		return
+	}
+	fail(c, err)
+}
+
+// ---------------------------------------------------------------------------
+// 家庭 / PIN / 订阅
+// ---------------------------------------------------------------------------
+
+func (h *Handler) getFamily(c *gin.Context) {
+	familyID := h.familyFromCtx(c)
+	family, err := h.st.FamilyByOwner(h.userFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	children, err := h.st.ListChildren(familyID)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"family": family, "children": children, "user_id": h.userFromCtx(c)})
+}
+
+type familyReq struct {
+	Name string `json:"name"`
+}
+
+func (h *Handler) putFamily(c *gin.Context) {
+	var req familyReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if n := utf8.RuneCountInString(name); n == 0 || n > 30 {
+		fail(c, badRequest("家庭名称需为 1-30 个字符"))
+		return
+	}
+	family, err := h.st.RenameFamily(h.familyFromCtx(c), name)
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "family.rename", family.ID, gin.H{"name": name}, c.ClientIP())
+	ok(c, family)
+}
+
+func (h *Handler) getPIN(c *gin.Context) {
+	settings, err := h.st.FamilySettings(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"enabled": settings.PINHash != "", "length": 6})
+}
+
+type pinReq struct {
+	PIN string `json:"pin"`
+}
+
+func validPIN(pin string) bool {
+	if len(pin) != 6 {
+		return false
+	}
+	for _, r := range pin {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) setPIN(c *gin.Context) {
+	var req pinReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	pin := strings.TrimSpace(req.PIN)
+	if pin != "" && !validPIN(pin) {
+		fail(c, badRequest("PIN 必须为 6 位数字"))
+		return
+	}
+	hash := ""
+	if pin != "" {
+		hash = pinHash(h.familyFromCtx(c), pin)
+	}
+	if err := h.st.SetPIN(h.familyFromCtx(c), hash); err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "family.pin.update", h.familyFromCtx(c), nil, c.ClientIP())
+	ok(c, gin.H{"enabled": hash != ""})
+}
+
+func (h *Handler) verifyPIN(c *gin.Context) {
+	var req pinReq
+	_ = c.ShouldBindJSON(&req)
+	settings, err := h.st.FamilySettings(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if settings.PINHash == "" {
+		ok(c, gin.H{"valid": true, "skipped": true})
+		return
+	}
+	candidate := pinHash(h.familyFromCtx(c), strings.TrimSpace(req.PIN))
+	matched := subtle.ConstantTimeCompare([]byte(candidate), []byte(settings.PINHash)) == 1
+	ok(c, gin.H{"valid": matched, "skipped": false})
+}
+
+var subscriptionPlans = []gin.H{
+	{"key": "monthly", "name": "月付", "price": "¥9.9 / 月"},
+	{"key": "yearly", "name": "年付", "price": "¥99 / 年", "note": "约 ¥8.25 / 月"},
+}
+
+func (h *Handler) getSubscription(c *gin.Context) {
+	settings, err := h.st.FamilySettings(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	paid := settings.Plan != "free" && settings.Plan != ""
+	ok(c, gin.H{
+		"plan": settings.Plan,
+		"features": gin.H{
+			"custom_questions": paid,
+			"wrong_book":       paid,
+			"full_report":      paid,
+			"remote_capture":   paid,
+		},
+		"plans": subscriptionPlans,
+	})
+}
+
+type subscriptionReq struct {
+	Plan string `json:"plan"`
+}
+
+// putSubscription 只做权益档位记录：微信支付在小程序端接入后由此落库，不在此处收款。
+func (h *Handler) putSubscription(c *gin.Context) {
+	var req subscriptionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	if req.Plan != "free" && req.Plan != "monthly" && req.Plan != "yearly" {
+		fail(c, badRequest("plan must be free/monthly/yearly"))
+		return
+	}
+	if err := h.st.SetPlan(h.familyFromCtx(c), req.Plan); err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "family.subscription", h.familyFromCtx(c), gin.H{"plan": req.Plan}, c.ClientIP())
+	ok(c, gin.H{"plan": req.Plan})
+}
+
+// ---------------------------------------------------------------------------
+// 孩子档案
+// ---------------------------------------------------------------------------
+
+type childReq struct {
+	Name   string `json:"name"`
+	Grade  int    `json:"grade"`
+	Avatar string `json:"avatar"`
+}
+
+func (r childReq) validate() (string, int, string, error) {
+	name := strings.TrimSpace(r.Name)
+	if n := utf8.RuneCountInString(name); n == 0 || n > 20 {
+		return "", 0, "", badRequest("孩子昵称需为 1-20 个字符")
+	}
+	if r.Grade < 0 || r.Grade > 7 {
+		return "", 0, "", badRequest("grade must be 0-7")
+	}
+	avatar := strings.TrimSpace(r.Avatar)
+	if utf8.RuneCountInString(avatar) > 8 {
+		return "", 0, "", badRequest("avatar too long")
+	}
+	return name, r.Grade, avatar, nil
+}
+
+func (h *Handler) listChildren(c *gin.Context) {
+	items, err := h.st.ListChildren(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) createChild(c *gin.Context) {
+	var req childReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	name, grade, avatar, err := req.validate()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	child, err := h.st.CreateChild(h.familyFromCtx(c), name, grade, avatar)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "child.create", child.ID, gin.H{"name": name, "grade": grade}, c.ClientIP())
+	h.publishFamilyEvent(c, "children.updated", gin.H{"child_id": child.ID})
+	ok(c, child)
+}
+
+func (h *Handler) updateChild(c *gin.Context) {
+	var req childReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	name, grade, avatar, err := req.validate()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	child, err := h.st.UpdateChild(h.familyFromCtx(c), c.Param("id"), name, grade, avatar)
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "child.update", child.ID, gin.H{"name": name, "grade": grade}, c.ClientIP())
+	h.publishFamilyEvent(c, "children.updated", gin.H{"child_id": child.ID})
+	ok(c, child)
+}
+
+func (h *Handler) deleteChild(c *gin.Context) {
+	if err := h.st.DeleteChild(h.familyFromCtx(c), c.Param("id")); err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "child.delete", c.Param("id"), nil, c.ClientIP())
+	h.publishFamilyEvent(c, "children.updated", gin.H{"child_id": c.Param("id")})
+	ok(c, gin.H{"id": c.Param("id")})
+}
+
+// ---------------------------------------------------------------------------
+// 题库
+// ---------------------------------------------------------------------------
+
+type parentQuestionReq struct {
+	Subject      string   `json:"subject"`
+	Grade        int      `json:"grade"`
+	Type         string   `json:"type"`
+	Stem         string   `json:"stem"`
+	Options      []string `json:"options"`
+	CorrectIndex int      `json:"correct_index"`
+	Explanation  string   `json:"explanation"`
+	Difficulty   string   `json:"difficulty"`
+	Status       string   `json:"status"`
+}
+
+func (r parentQuestionReq) validate() (store.QuestionInput, error) {
+	in := store.QuestionInput{
+		Subject:      strings.TrimSpace(r.Subject),
+		Grade:        r.Grade,
+		Type:         strings.TrimSpace(r.Type),
+		Stem:         strings.TrimSpace(r.Stem),
+		CorrectIndex: r.CorrectIndex,
+		Explanation:  strings.TrimSpace(r.Explanation),
+		Difficulty:   strings.TrimSpace(r.Difficulty),
+		Status:       strings.TrimSpace(r.Status),
+	}
+	if !allowedSubjects[in.Subject] {
+		return in, badRequest("subject must be math/pinyin/english/poetry")
+	}
+	if in.Grade < 0 || in.Grade > 7 {
+		return in, badRequest("grade must be 0-7")
+	}
+	if in.Type == "" {
+		in.Type = "choice"
+	}
+	if in.Type != "choice" && in.Type != "judge" {
+		return in, badRequest("type must be choice/judge")
+	}
+	if n := utf8.RuneCountInString(in.Stem); n == 0 || n > 200 {
+		return in, badRequest("stem must be 1-200 characters")
+	}
+	if len(r.Options) < 2 || len(r.Options) > 6 {
+		return in, badRequest("options must be 2-6 items")
+	}
+	options := make([]string, 0, len(r.Options))
+	for _, opt := range r.Options {
+		opt = strings.TrimSpace(opt)
+		if n := utf8.RuneCountInString(opt); n == 0 || n > 80 {
+			return in, badRequest("each option must be 1-80 characters")
+		}
+		options = append(options, opt)
+	}
+	in.Options = options
+	if in.CorrectIndex < 0 || in.CorrectIndex >= len(options) {
+		return in, badRequest("correct_index out of range")
+	}
+	if utf8.RuneCountInString(in.Explanation) > 500 {
+		return in, badRequest("explanation must be at most 500 characters")
+	}
+	if in.Difficulty != "" && in.Difficulty != "easy" && in.Difficulty != "normal" && in.Difficulty != "hard" {
+		return in, badRequest("difficulty must be easy/normal/hard")
+	}
+	if in.Status == "" {
+		in.Status = "active"
+	}
+	if in.Status != "active" && in.Status != "disabled" && in.Status != "inactive" {
+		return in, badRequest("status must be active/disabled")
+	}
+	return in, nil
+}
+
+func (h *Handler) listParentQuestions(c *gin.Context) {
+	grade, _ := strconv.Atoi(c.Query("grade"))
+	filter := store.ParentQuestionFilter{
+		FamilyID: h.familyFromCtx(c),
+		Source:   c.Query("source"),
+		Subject:  c.Query("subject"),
+		Grade:    grade,
+		Keyword:  c.Query("keyword"),
+	}
+	items, err := h.st.ListParentQuestions(filter)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"items": items, "total": len(items)})
+}
+
+// listCustomQuestions 是 /v1/custom-questions 的语义别名，等价于 /v1/questions?source=custom。
+func (h *Handler) listCustomQuestions(c *gin.Context) {
+	query := c.Request.URL.Query()
+	query.Set("source", "custom")
+	c.Request.URL.RawQuery = query.Encode()
+	h.listParentQuestions(c)
+}
+
+func (h *Handler) createCustomQuestion(c *gin.Context) {
+	var req parentQuestionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	in, err := req.validate()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	q, err := h.st.CreateCustomQuestion(h.familyFromCtx(c), in)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "question.create", q.ID, gin.H{"stem": q.Stem}, c.ClientIP())
+	h.publishFamilyEvent(c, "questions.updated", gin.H{"question_id": q.ID})
+	ok(c, q)
+}
+
+func (h *Handler) updateCustomQuestion(c *gin.Context) {
+	var req parentQuestionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	in, err := req.validate()
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	q, err := h.st.UpdateCustomQuestion(h.familyFromCtx(c), c.Param("id"), in)
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "question.update", q.ID, gin.H{"stem": q.Stem}, c.ClientIP())
+	h.publishFamilyEvent(c, "questions.updated", gin.H{"question_id": q.ID})
+	ok(c, q)
+}
+
+func (h *Handler) deleteCustomQuestion(c *gin.Context) {
+	if err := h.st.DeleteCustomQuestion(h.familyFromCtx(c), c.Param("id")); err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "question.delete", c.Param("id"), nil, c.ClientIP())
+	h.publishFamilyEvent(c, "questions.updated", gin.H{"question_id": c.Param("id")})
+	ok(c, gin.H{"id": c.Param("id")})
+}
+
+func (h *Handler) toggleCustomQuestion(c *gin.Context) {
+	q, err := h.st.ToggleCustomQuestion(h.familyFromCtx(c), c.Param("id"))
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "question.toggle", q.ID, gin.H{"status": q.Status}, c.ClientIP())
+	h.publishFamilyEvent(c, "questions.updated", gin.H{"question_id": q.ID})
+	ok(c, q)
+}
+
+// ---------------------------------------------------------------------------
+// 错题本
+// ---------------------------------------------------------------------------
+
+func (h *Handler) listWrongQuestions(c *gin.Context) {
+	items, err := h.st.ListWrongQuestions(
+		h.familyFromCtx(c),
+		c.Query("child_id"),
+		c.Query("subject"),
+		c.Query("include_archived") == "true",
+	)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"items": items, "total": len(items)})
+}
+
+type wrongActionReq struct {
+	Action string `json:"action"`
+}
+
+func (h *Handler) updateWrongQuestion(c *gin.Context) {
+	var req wrongActionReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	switch req.Action {
+	case "pin", "mastered", "archive", "restore":
+	default:
+		fail(c, badRequest("unsupported action"))
+		return
+	}
+	item, err := h.st.UpdateWrongQuestion(h.familyFromCtx(c), c.Param("id"), req.Action)
+	if err != nil {
+		notFoundOrInternal(c, err)
+		return
+	}
+	h.audit("parent", h.userFromCtx(c), "wrong_question."+req.Action, item.ID, nil, c.ClientIP())
+	h.publishFamilyEvent(c, "wrong_questions.updated", gin.H{"id": item.ID})
+	ok(c, item)
+}
+
+// ---------------------------------------------------------------------------
+// 报表 / 指令历史
+// ---------------------------------------------------------------------------
+
+func (h *Handler) todayReport(c *gin.Context) {
+	report, err := h.st.TodayReport(h.familyFromCtx(c), c.Query("child_id"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, report)
+}
+
+func (h *Handler) recentAttempts(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.st.RecentAttempts(h.familyFromCtx(c), c.Query("child_id"), limit)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) listCommands(c *gin.Context) {
+	device, err := h.deviceForFamily(c, c.Param("id"))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.st.ListCommandsByDevice(device.ID, limit)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	ok(c, gin.H{"items": items, "total": len(items)})
+}

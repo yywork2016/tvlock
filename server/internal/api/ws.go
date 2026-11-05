@@ -43,8 +43,12 @@ func (h *Handler) wsDevice(c *gin.Context) {
 		return
 	}
 	client := h.hub.Register(device.ID, conn)
-	defer h.hub.Unregister(client)
+	defer func() {
+		h.hub.Unregister(client)
+		h.publishDeviceOnline(device, false)
+	}()
 	h.st.TouchDevice(device.ID)
+	h.publishDeviceOnline(device, true)
 
 	cfgVersion := 0
 	if cfg, err := h.st.Config(device.ID); err == nil {
@@ -105,6 +109,7 @@ func (h *Handler) wsDevice(c *gin.Context) {
 				result = string(msg.Data)
 			}
 			_ = h.st.AckCommand(cmd.ID, result)
+			h.publishCommandEvent(device.ID, "acked", cmd.ID, "acked")
 		case "state.report":
 			var in stateInput
 			if err := json.Unmarshal(msg.Data, &in); err != nil {

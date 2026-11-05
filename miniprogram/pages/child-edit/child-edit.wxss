@@ -1,0 +1,8 @@
+.avatar-chip {
+    font-size: 34rpx;
+    padding: 8rpx 20rpx;
+}
+
+.page {
+    padding-bottom: 64rpx;
+}

@@ -1,0 +1,73 @@
+<view class="page">
+  <view class="title-xl gap-8">解锁与反馈规则</view>
+  <view class="sub gap-24">保存后下一轮锁屏生效，已开始的观看时段不追溯</view>
+
+  <view wx:if="{{loading}}" class="loading">正在读取配置…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="title gap-8">出了点问题</view>
+    <view class="sub gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="refresh">重试</button>
+  </view>
+
+  <block wx:else>
+    <view class="card">
+      <view class="title gap-8">单次解锁时长</view>
+      <view class="sub gap-16">答对后获得一段明确时长的观看权，默认 10 分钟</view>
+      <view>
+        <view wx:for="{{unlockChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="unlock" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">每日总时长上限</view>
+      <view class="sub gap-16">按「孩子 + 自然日」累计，达到后进入「今日结束」态</view>
+      <view>
+        <view wx:for="{{dailyChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="daily" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">解锁所需连续答对题数</view>
+      <view class="sub gap-16">答错会清零连续进度；3 年级以上建议设 2 题，抑制随机乱按</view>
+      <view>
+        <view wx:for="{{requiredChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="required" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+      <view class="divider"></view>
+      <view class="title gap-8" style="font-size:27rpx">乱按保护：每多错一次折减</view>
+      <view class="sub gap-16">下限 2 分钟；N ≥ 2 时不再叠加折减，避免双重惩罚</view>
+      <view>
+        <view wx:for="{{penaltyChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="penalty" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">题目难度与错题掌握阈值</view>
+      <view class="sub gap-16">题量不足时按「适中 → 简单 → 挑战」降级</view>
+      <view>
+        <view wx:for="{{difficultyChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="difficulty" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+      <view class="divider"></view>
+      <view class="sub gap-16">连续答对几次算「已掌握」（低龄建议 1 次）</view>
+      <view>
+        <view wx:for="{{masteryChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="mastery" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">电视上的显示与反馈</view>
+      <view class="sub gap-16">剩余时间显示方式</view>
+      <view>
+        <view wx:for="{{timerChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onChipTap" data-field="timer" data-value="{{item.value}}">{{item.label}}</view>
+      </view>
+      <view class="divider"></view>
+      <view class="switch-row" wx:for="{{switches}}" wx:key="key">
+        <text class="text grow">{{item.label}}</text>
+        <switch checked="{{item.checked}}" color="#3b6bff" data-key="{{item.key}}" bindchange="onSwitch" />
+      </view>
+    </view>
+
+    <view wx:if="{{error}}" class="hint hint--warn gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="save" disabled="{{saving}}">{{saving ? '保存中…' : '保存规则'}}</button>
+    <view class="hint" style="margin-top:20rpx">当前配置版本 v{{config.version}}。保存后服务端会向电视推送 config.updated，设备拉取后回执。</view>
+  </block>
+</view>

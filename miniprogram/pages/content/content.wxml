@@ -1,0 +1,90 @@
+<view class="page">
+  <view class="row row--between gap-24">
+    <view>
+      <view class="title-xl">内容</view>
+      <view class="sub">决定孩子答什么题、答对能看多久</view>
+    </view>
+    <view class="badge badge--brand">{{badge}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">正在加载内容设置…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="title gap-8">加载失败</view>
+    <view class="sub gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="refresh">重试</button>
+  </view>
+
+  <block wx:else>
+    <view class="card card--tight">
+      <view class="row row--between">
+        <view class="title">解锁与反馈规则</view>
+        <view class="section-action" bindtap="goRules">编辑 ›</view>
+      </view>
+      <view class="divider"></view>
+      <view class="kv"><text class="kv-key">单次解锁</text><text class="kv-value">{{summary.unlock_text}}</text></view>
+      <view class="kv"><text class="kv-key">每日上限</text><text class="kv-value">{{summary.daily_limit_text}}</text></view>
+      <view class="kv"><text class="kv-key">解锁条件</text><text class="kv-value">{{summary.required_correct_text}}</text></view>
+      <view class="kv"><text class="kv-key">答错解析 / 倒计时</text><text class="kv-value">{{summary.explanation_text}} · {{summary.timer_text}}</text></view>
+      <view class="small">配置版本 v{{summary.version}} · 保存后下一轮锁屏生效</view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">启用科目</view>
+      <view class="sub gap-16">候选题目集合会即时收窄</view>
+      <view>
+        <view wx:for="{{subjectChips}}" wx:key="key" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="toggleSubject" data-key="{{item.key}}">{{item.name}}</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">题目难度</view>
+      <view class="sub gap-16">题量不足时按「适中 → 简单 → 挑战」降级</view>
+      <view>
+        <view wx:for="{{difficultyChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="chooseDifficulty" data-value="{{item.value}}">{{item.name}}</view>
+      </view>
+      <view class="divider"></view>
+      <view class="row row--between">
+        <view>
+          <view class="text strong">孩子档案与年级</view>
+          <view class="small">年级决定出题范围，每个孩子独立错题本</view>
+        </view>
+        <view class="section-action" bindtap="goChildEdit">管理 ›</view>
+      </view>
+      <view class="row" style="flex-wrap:wrap;margin-top:16rpx">
+        <view wx:for="{{children}}" wx:key="id" class="tag tag--brand">{{item.name}} · {{item.grade_name}}</view>
+        <view wx:if="{{!children.length}}" class="small">还没有孩子档案</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">我的自定义题</view>
+        <view class="section-action" bindtap="goQuestions" data-source="custom">全部 ›</view>
+      </view>
+      <view class="sub gap-16">仅本家庭可见，保存后下一轮锁屏可被选中</view>
+      <view wx:if="{{!customQuestions.length}}" class="small">还没有自定义题，点右下角「+」新建一道</view>
+      <view class="list-item" wx:for="{{customQuestions}}" wx:key="id" bindtap="goQuestionEdit" data-id="{{item.id}}">
+        <view class="grow">
+          <view class="text ellipsis">{{item.stem}}</view>
+          <view class="small">{{item.subject_name}} · {{item.grade_name}} · {{item.status_label}}</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="card card--tight" bindtap="goQuestions" data-source="builtin">
+      <view class="row row--between">
+        <view>
+          <view class="title">内置题库</view>
+          <view class="small">按年级、科目浏览与预览 · 共 {{builtinCount}} 题</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="hint">{{notice}}</view>
+    <view class="hint hint--warn" style="margin-top:16rpx">自定义题、完整题库与错题本在正式版属于 Pro 权益；当前开发版可完整体验，虚拟支付尚未接入。</view>
+  </block>
+
+  <view class="fab" bindtap="goQuestionEdit">+</view>
+</view>

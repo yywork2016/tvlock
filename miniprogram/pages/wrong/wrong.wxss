@@ -1,0 +1,7 @@
+.page {
+    padding-bottom: 48rpx;
+}
+
+.card--tight .chip {
+    margin-bottom: 8rpx;
+}

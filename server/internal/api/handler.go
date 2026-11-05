@@ -51,6 +51,7 @@ func (h *Handler) Router() *gin.Engine {
 	v1 := r.Group("/v1")
 	{
 		v1.POST("/auth/dev-login", h.devLogin)
+		v1.POST("/auth/wx-login", h.wxLogin)
 		v1.POST("/admin/login", h.adminLogin)
 
 		admin := v1.Group("/admin", h.AdminAuth())
@@ -78,7 +79,34 @@ func (h *Handler) Router() *gin.Engine {
 			parent.DELETE("/devices/:id", h.deleteDevice)
 			parent.PUT("/devices/:id/config", h.putDeviceConfig)
 			parent.POST("/devices/:id/commands", h.createCommand)
+			parent.GET("/devices/:id/commands", h.listCommands)
 			parent.GET("/commands/:id", h.getCommand)
+
+			parent.GET("/family", h.getFamily)
+			parent.PUT("/family", h.putFamily)
+			parent.GET("/family/pin", h.getPIN)
+			parent.PUT("/family/pin", h.setPIN)
+			parent.POST("/family/pin/verify", h.verifyPIN)
+
+			parent.GET("/children", h.listChildren)
+			parent.POST("/children", h.createChild)
+			parent.PUT("/children/:id", h.updateChild)
+			parent.DELETE("/children/:id", h.deleteChild)
+
+			parent.GET("/questions", h.listParentQuestions)
+			parent.GET("/custom-questions", h.listCustomQuestions)
+			parent.POST("/custom-questions", h.createCustomQuestion)
+			parent.PUT("/custom-questions/:id", h.updateCustomQuestion)
+			parent.DELETE("/custom-questions/:id", h.deleteCustomQuestion)
+			parent.POST("/custom-questions/:id/toggle", h.toggleCustomQuestion)
+
+			parent.GET("/wrong-questions", h.listWrongQuestions)
+			parent.POST("/wrong-questions/:id/actions", h.updateWrongQuestion)
+
+			parent.GET("/reports/today", h.todayReport)
+			parent.GET("/reports/recent-attempts", h.recentAttempts)
+			parent.GET("/subscription", h.getSubscription)
+			parent.PUT("/subscription", h.putSubscription)
 		}
 
 		device := v1.Group("", h.DeviceAuth())
@@ -92,6 +120,7 @@ func (h *Handler) Router() *gin.Engine {
 		}
 
 		v1.GET("/ws/device", h.wsDevice)
+		v1.GET("/ws/parent", h.wsParent)
 	}
 
 	return r

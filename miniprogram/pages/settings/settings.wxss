@@ -1,0 +1,7 @@
+.page {
+    padding-bottom: 48rpx;
+}
+
+.chip {
+    margin-bottom: 4rpx;
+}

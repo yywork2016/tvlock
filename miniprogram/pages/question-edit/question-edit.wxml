@@ -1,0 +1,69 @@
+<view class="page">
+  <view class="title-xl gap-8">{{id ? '编辑题目' : '新建题目'}}</view>
+  <view class="sub gap-24">仅本家庭可见，保存后下一轮锁屏可被选中</view>
+
+  <view wx:if="{{loading}}" class="loading">正在加载…</view>
+  <block wx:else>
+    <view class="card">
+      <view class="field">
+        <view class="field-label">题型</view>
+        <view>
+          <view wx:for="{{typeChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onTypeTap" data-value="{{item.value}}">{{item.label}}</view>
+        </view>
+        <view class="field-hint">电视遥控器输入成本高，首版只做单选与判断</view>
+      </view>
+      <view class="grid-2">
+        <view class="cell" style="padding-right:12rpx">
+          <view class="field">
+            <view class="field-label">科目</view>
+            <picker range="{{subjectNames}}" value="{{subjectIndex}}" bindchange="onSubjectChange">
+              <view class="picker">{{subjectNames[subjectIndex]}} <text class="muted">▾</text></view>
+            </picker>
+          </view>
+        </view>
+        <view class="cell" style="padding-left:12rpx">
+          <view class="field">
+            <view class="field-label">年级</view>
+            <picker range="{{gradeNames}}" value="{{gradeIndex}}" bindchange="onGradeChange">
+              <view class="picker">{{gradeNames[gradeIndex]}} <text class="muted">▾</text></view>
+            </picker>
+          </view>
+        </view>
+      </view>
+      <view class="field">
+        <view class="field-label">题干（必填，≤ 200 字）</view>
+        <textarea class="textarea" maxlength="200" placeholder="例如：妈妈买了 3 盒草莓，每盒 8 颗，一共多少颗？" value="{{stem}}" bindinput="onStemInput" />
+        <view class="field-hint">电视上最多显示两行，超出会自动缩小字号</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">选项与正确答案</view>
+        <view class="badge badge--brand">点左侧圆圈设为答案</view>
+      </view>
+      <view class="sub gap-16">2–4 项，每项 ≤ 40 字；电视端选项顺序会随机</view>
+      <view class="option-row" wx:for="{{optionRows}}" wx:key="index">
+        <view class="option-radio {{item.correct ? 'option-radio--on' : ''}}" bindtap="chooseAnswer" data-index="{{item.index}}">{{item.letter}}</view>
+        <input class="input grow" maxlength="40" placeholder="选项 {{item.letter}}" value="{{item.text}}" disabled="{{item.locked}}" data-index="{{item.index}}" bindinput="onOptionInput" />
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="field">
+        <view class="field-label">解析（选填，≤ 200 字）</view>
+        <textarea class="textarea" maxlength="200" placeholder="答错时按开关展示给孩子" value="{{explanation}}" bindinput="onExplanationInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">难度</view>
+        <view>
+          <view wx:for="{{difficultyChips}}" wx:key="value" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onDifficultyTap" data-value="{{item.value}}">{{item.name}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{error}}" class="hint hint--warn gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="save" disabled="{{saving}}">{{saving ? '保存中…' : '保存题目'}}</button>
+    <button wx:if="{{id}}" class="btn btn-danger btn-block" style="margin-top:20rpx" bindtap="remove">删除这道题</button>
+  </block>
+</view>

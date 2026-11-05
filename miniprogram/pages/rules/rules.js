@@ -1,0 +1,128 @@
+const store = require('../../utils/store.js');
+const { UNLOCK_MINUTES, DAILY_LIMITS, SHOW_TIMER, DIFFICULTIES, DEFAULT_CONFIG } = require('../../config.js');
+
+function chips(values, current, suffix) {
+  return values.map(item => ({
+    value: item.value,
+    label: item.label + (suffix || ''),
+    on: item.value === current,
+  }));
+}
+
+Page({
+  data: {
+    id: '',
+    loading: true,
+    saving: false,
+    error: '',
+    config: null,
+    unlockChips: [],
+    dailyChips: [],
+    timerChips: [],
+    requiredChips: [],
+    difficultyChips: [],
+    masteryChips: [],
+    penaltyChips: [],
+    switches: [],
+  },
+
+  onLoad(options) {
+    this.setData({ id: options.id || '' });
+  },
+
+  onShow() {
+    this.refresh();
+  },
+
+  async refresh() {
+    if (!this.data.id) {
+      this.setData({ loading: false, error: '缺少设备 ID' });
+      return;
+    }
+    this.setData({ loading: true, error: '' });
+    try {
+      const config = Object.assign({}, DEFAULT_CONFIG, await store.getConfig(this.data.id));
+      const penalty = config.penalty || { enabled: true, minutes_per_wrong: 2, min_minutes: 2 };
+      this.setData({
+        loading: false,
+        config,
+        unlockChips: UNLOCK_MINUTES.map(value => ({ value, label: value + ' 分钟', on: value === config.unlock_minutes })),
+        dailyChips: chips(DAILY_LIMITS, config.daily_limit_minutes),
+        timerChips: chips(SHOW_TIMER, config.show_timer),
+        requiredChips: [0, 1, 2].map(value => ({ value, label: (value + 1) + ' 题', on: value === (config.required_correct || 0) })),
+        difficultyChips: chips(DIFFICULTIES.map(item => ({ value: item.value, label: item.name })), config.difficulty || 'normal'),
+        masteryChips: [1, 2, 3].map(value => ({ value, label: value + ' 次', on: value === (config.mastery_threshold || 2) })),
+        penaltyChips: [0, 1, 2, 3].map(value => ({ value, label: '-' + value + ' 分', on: value === (penalty.minutes_per_wrong || 0) })),
+        switches: [
+          { key: 'show_explanation', label: '答错展示正确答案与解析', checked: !!config.show_explanation },
+          { key: 'wrong_review', label: '错题自动回流', checked: !!config.wrong_review },
+          { key: 'cooldown', label: '连错 3 次「再想想」冷静期', checked: !!config.cooldown },
+          { key: 'wrong_reduction', label: '乱按保护：累计错误折减时长', checked: !!config.wrong_reduction },
+        ],
+      });
+    } catch (error) {
+      this.setData({ loading: false, error: error.message || '加载失败' });
+    }
+  },
+
+  onChipTap(event) {
+    const field = event.currentTarget.dataset.field;
+    const value = event.currentTarget.dataset.value;
+    const keyMap = {
+      unlock: 'unlockChips',
+      daily: 'dailyChips',
+      timer: 'timerChips',
+      required: 'requiredChips',
+      difficulty: 'difficultyChips',
+      mastery: 'masteryChips',
+      penalty: 'penaltyChips',
+    };
+    const key = keyMap[field];
+    if (!key) return;
+    const list = this.data[key].map(item => Object.assign({}, item, { on: item.value === value }));
+    this.setData({ [key]: list });
+  },
+
+  onSwitch(event) {
+    const key = event.currentTarget.dataset.key;
+    const checked = event.detail.value;
+    const switches = this.data.switches.map(item => item.key === key ? Object.assign({}, item, { checked }) : item);
+    this.setData({ switches });
+  },
+
+  selected(list) {
+    const hit = list.find(item => item.on);
+    return hit ? hit.value : list.length ? list[0].value : 0;
+  },
+
+  async save() {
+    const switches = {};
+    this.data.switches.forEach(item => { switches[item.key] = item.checked; });
+    const patch = {
+      unlock_minutes: this.selected(this.data.unlockChips),
+      daily_limit_minutes: this.selected(this.data.dailyChips),
+      show_timer: this.selected(this.data.timerChips),
+      required_correct: this.selected(this.data.requiredChips),
+      difficulty: this.selected(this.data.difficultyChips),
+      mastery_threshold: this.selected(this.data.masteryChips),
+      show_explanation: switches.show_explanation,
+      wrong_review: switches.wrong_review,
+      cooldown: switches.cooldown,
+      wrong_reduction: switches.wrong_reduction,
+      penalty: {
+        enabled: switches.wrong_reduction,
+        minutes_per_wrong: this.selected(this.data.penaltyChips),
+        min_minutes: 2,
+      },
+    };
+    this.setData({ saving: true, error: '' });
+    try {
+      await store.updateConfig(this.data.id, patch);
+      wx.showToast({ title: '已保存', icon: 'success' });
+      await this.refresh();
+      this.setData({ saving: false });
+    } catch (error) {
+      this.setData({ saving: false, error: error.message || '保存失败' });
+    }
+  },
+});

@@ -1,0 +1,33 @@
+<view class="page">
+  <view class="title-xl gap-8">{{id ? '编辑孩子档案' : '添加孩子档案'}}</view>
+  <view class="sub gap-24">只记录昵称与年级，每个孩子有独立错题本</view>
+
+  <view wx:if="{{loading}}" class="loading">正在加载…</view>
+  <block wx:else>
+    <view class="card">
+      <view class="field">
+        <view class="field-label">昵称</view>
+        <input class="input" maxlength="12" placeholder="例如：小明" value="{{name}}" bindinput="onNameInput" />
+      </view>
+      <view class="field">
+        <view class="field-label">年级</view>
+        <picker range="{{gradeNames}}" value="{{gradeIndex}}" bindchange="onGradeChange">
+          <view class="picker">{{gradeNames[gradeIndex]}} <text class="muted">▾</text></view>
+        </picker>
+        <view class="field-hint">年级决定出题范围；3 年级以上建议「连续答对 2 题」</view>
+      </view>
+      <view class="field">
+        <view class="field-label">头像</view>
+        <view>
+          <view wx:for="{{avatarChips}}" wx:key="value" class="chip avatar-chip {{item.on ? 'chip--on' : ''}}" bindtap="onAvatarTap" data-value="{{item.value}}">{{item.value}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{error}}" class="hint hint--warn gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="save" disabled="{{saving}}">{{saving ? '保存中…' : '保存档案'}}</button>
+    <button wx:if="{{id}}" class="btn btn-danger btn-block" style="margin-top:20rpx" bindtap="remove">删除档案</button>
+
+    <view class="hint" style="margin-top:28rpx">首版口径：一个账号一个家庭，家庭内可有多个孩子；邀请另一位家长（P1）尚未开放。</view>
+  </block>
+</view>

@@ -1,0 +1,26 @@
+.countdown {
+    font-size: 76rpx;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 2rpx;
+    margin-top: 8rpx;
+    font-variant-numeric: tabular-nums;
+}
+
+.card--brand .progress {
+    background: rgba(255, 255, 255, 0.25);
+}
+
+.card--brand .progress-bar {
+    background: #ffffff;
+}
+
+.badge--light {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+}
+
+.cell.stat .stat-value {
+    font-size: 32rpx;
+    color: #182033;
+}

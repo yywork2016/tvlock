@@ -33,6 +33,11 @@ func (h *Handler) listDevices(c *gin.Context) {
 		if st, err := h.st.State(d.ID); err == nil && st != nil {
 			item["state"] = st
 		}
+		// 首页卡片要用 unlock_minutes 计算倒计时进度，列表也带上配置与版本。
+		if cfg, err := h.st.Config(d.ID); err == nil {
+			item["config"] = h.configView(cfg)
+			item["config_version"] = cfg.Version
+		}
 		items = append(items, item)
 	}
 	ok(c, gin.H{"items": items})
@@ -82,6 +87,7 @@ func (h *Handler) deleteDevice(c *gin.Context) {
 	}
 	h.hub.Send(device.ID, realtime.Message{Type: "device.revoked", ServerTime: store.TS(store.Now())})
 	h.audit("parent", h.userFromCtx(c), "device.unbind", device.ID, nil, c.ClientIP())
+	h.publishFamilyEvent(c, "devices.updated", gin.H{"device_id": device.ID, "status": "unbound"})
 	ok(c, gin.H{"device_id": device.ID, "status": "unbound"})
 }
 
@@ -261,5 +267,6 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 		ServerTime: store.TS(store.Now()),
 	})
 	h.audit("parent", h.userFromCtx(c), "device.config.update", device.ID, patch, c.ClientIP())
+	h.publishFamilyEvent(c, "config.updated", gin.H{"device_id": device.ID, "version": cfg.Version})
 	ok(c, h.configView(cfg))
 }

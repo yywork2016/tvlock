@@ -171,6 +171,7 @@ func (h *Handler) pairDevice(c *gin.Context) {
 		return
 	}
 	h.audit("parent", h.userFromCtx(c), "device.pair", device.ID, gin.H{"child_id": child.ID}, c.ClientIP())
+	h.publishFamilyEvent(c, "devices.updated", gin.H{"device_id": device.ID, "status": "bound"})
 
 	cfg, err := h.st.Config(device.ID)
 	if err != nil {

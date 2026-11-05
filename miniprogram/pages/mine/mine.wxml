@@ -1,0 +1,154 @@
+<view class="page">
+  <view class="row row--between gap-24">
+    <view>
+      <view class="title-xl">我的</view>
+      <view class="sub">家庭、设备与账号安全</view>
+    </view>
+    <view class="badge badge--brand">{{badge}}</view>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">正在加载账号信息…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="title gap-8">加载失败</view>
+    <view class="sub gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="refresh">重试</button>
+  </view>
+
+  <block wx:else>
+    <view class="card">
+      <view class="row">
+        <view class="avatar gap-16">{{avatarText}}</view>
+        <view class="grow">
+          <view class="title-lg">{{user.nickname || '微信用户'}}</view>
+          <view class="small">openid {{openidText}}</view>
+          <view class="small">{{loginText}}</view>
+        </view>
+      </view>
+      <view class="divider"></view>
+      <view class="row row--between">
+        <view>
+          <view class="small">当前家庭</view>
+          <view class="title">{{family.name || '我的家庭'}}</view>
+        </view>
+        <view class="badge badge--brand">所有者</view>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">孩子档案</view>
+        <view class="section-action" bindtap="goChildEdit">添加 ›</view>
+      </view>
+      <view class="sub gap-16">每个孩子独立年级、独立错题本与观看记录</view>
+      <view class="list-item" wx:for="{{children}}" wx:key="id" bindtap="goChildEdit" data-id="{{item.id}}">
+        <view class="row grow">
+          <view class="avatar avatar--sm gap-12">{{item.avatar}}</view>
+          <view>
+            <view class="text strong">{{item.name}}</view>
+            <view class="small">{{item.grade_name}}</view>
+          </view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+      <view wx:if="{{!children.length}}" class="small">还没有孩子档案</view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">我的电视</view>
+        <view class="section-action" bindtap="goPair">添加设备 ›</view>
+      </view>
+      <view class="list-item" wx:for="{{devices}}" wx:key="id" bindtap="goDevice" data-id="{{item.id}}">
+        <view class="grow">
+          <view class="row">
+            <view class="dot dot--{{item.online_tone}}"></view>
+            <text class="text strong">{{item.name}}</text>
+          </view>
+          <view class="small">{{item.model}} · {{item.online_label}}</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+      <view wx:if="{{!devices.length}}" class="small">还没有绑定电视</view>
+    </view>
+
+    <view class="card card--tight">
+      <view class="list-item" bindtap="openSheet" data-type="pin">
+        <view class="grow">
+          <view class="text strong">家长 PIN</view>
+          <view class="small">{{pinEnabled ? '已设置 6 位数字，解绑等敏感操作需校验' : '未设置 · 配对成功后建议立即设置'}}</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+      <view class="list-item" bindtap="openSheet" data-type="subscription">
+        <view class="grow">
+          <view class="text strong">订阅与权益</view>
+          <view class="small">当前 {{planText}} · 自定义题 / 完整题库 / 报告</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+      <view class="list-item" bindtap="goSettings">
+        <view class="grow">
+          <view class="text strong">连接服务器</view>
+          <view class="small">切换演示数据与自建后端、配置服务地址</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+      <view class="list-item" bindtap="openSheet" data-type="about">
+        <view class="grow">
+          <view class="text strong">隐私与关于</view>
+          <view class="small">儿童数据最小化、产品边界与版本</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+    </view>
+
+    <view class="hint">{{notice}}</view>
+    <view class="small" style="text-align:center;margin-top:24rpx">先答后看 · 家长掌控端 v0.1.0</view>
+  </block>
+
+  <view class="mask" wx:if="{{sheet.visible}}" bindtap="closeSheet"></view>
+  <view class="sheet" wx:if="{{sheet.visible}}">
+    <block wx:if="{{sheet.type == 'pin'}}">
+      <view class="sheet-title">设置家长 PIN</view>
+      <view class="sheet-desc">6 位数字，用于解绑设备、重置配置等敏感操作；请抄下来保存，服务端只存加盐哈希。</view>
+      <view class="field">
+        <input class="input" type="number" password maxlength="6" placeholder="输入 6 位数字" value="{{pinInput}}" bindinput="onPinInput" />
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="savePin">保存 PIN</button>
+    </block>
+
+    <block wx:elif="{{sheet.type == 'subscription'}}">
+      <view class="sheet-title">订阅与权益</view>
+      <view class="sheet-desc">当前 {{planText}}。正式版按方案 §19 通过微信小程序虚拟支付开通，当前工程尚未接入支付。</view>
+      <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
+        <view class="kv"><text class="kv-key">家庭数量</text><text class="kv-value">免费 1 / Pro 1</text></view>
+        <view class="kv"><text class="kv-key">孩子档案</text><text class="kv-value">免费 1 / Pro 3</text></view>
+        <view class="kv"><text class="kv-key">绑定电视</text><text class="kv-value">免费 1 / Pro 2</text></view>
+        <view class="kv"><text class="kv-key">自定义题 / 错题本 / 报告</text><text class="kv-value">Pro</text></view>
+        <view class="kv"><text class="kv-key">TV 端防绕过</text><text class="kv-value">全量开放，不设付费墙</text></view>
+      </view>
+      <view class="row" style="margin-top:20rpx">
+        <view class="grow" wx:for="{{subscription.plans}}" wx:key="key">
+          <view class="card card--tight" style="box-shadow:none;background:#f0f5ff;margin-right:12rpx">
+            <view class="text strong">{{item.name}}</view>
+            <view class="title">{{item.price}}</view>
+            <view wx:if="{{item.note}}" class="small">{{item.note}}</view>
+          </view>
+        </view>
+      </view>
+      <button class="btn btn-primary btn-block" bindtap="showUpgradeHint">了解开通方式</button>
+    </block>
+
+    <block wx:else>
+      <view class="sheet-title">隐私与关于</view>
+      <view class="sheet-desc">先答后看是「锁屏小课堂」的家长掌控端，电视负责执行，手机负责配置与干预。</view>
+      <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
+        <view class="text gap-16">· 儿童数据最小化：只记录昵称、年级、答题与观看时长，不采集位置、通讯录、人脸。</view>
+        <view class="text gap-16">· TV 端永不显示账号密码，仅通过扫码配对获得设备令牌。</view>
+        <view class="text gap-16">· 不管控 HDMI 输入、投屏、恢复出厂等电视以外的画面来源。</view>
+        <view class="text gap-16">· 演示模式下数据保存在本机；连接服务器后统一由自建后端存储，可在「连接服务器」中切换与重置。</view>
+      </view>
+      <button class="btn btn-plain btn-block" style="margin-top:20rpx" bindtap="closeSheet">我知道了</button>
+    </block>
+  </view>
+</view>

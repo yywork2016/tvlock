@@ -1,0 +1,77 @@
+<view class="page">
+  <view class="row gap-24">
+    <view class="chip {{source == 'custom' ? 'chip--on' : ''}}" bindtap="switchSource" data-source="custom">我的自定义题</view>
+    <view class="chip {{source == 'builtin' ? 'chip--on' : ''}}" bindtap="switchSource" data-source="builtin">内置题库</view>
+  </view>
+
+  <view class="card card--tight">
+    <view>
+      <view wx:for="{{subjectChips}}" wx:key="key" class="chip {{item.on ? 'chip--on' : ''}}" bindtap="onSubjectTap" data-key="{{item.key}}">{{item.name}}</view>
+    </view>
+  </view>
+
+  <view wx:if="{{loading}}" class="loading">正在加载题目…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="title gap-8">加载失败</view>
+    <view class="sub gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="refresh">重试</button>
+  </view>
+
+  <block wx:else>
+    <view class="section-head">
+      <text class="section-title">{{source == 'custom' ? '家庭题目' : '内置题目'}}</text>
+      <text class="muted">{{items.length}} 题</text>
+    </view>
+
+    <view wx:if="{{!items.length}}" class="card">
+      <view class="empty">
+        <view class="empty-icon">📚</view>
+        <view class="empty-title">这里还没有题目</view>
+        <view class="empty-desc">{{source == 'custom' ? '点右下角「+」新建一道单选题或判断题' : '换个科目试试'}}</view>
+      </view>
+    </view>
+
+    <view class="card card--tight" wx:for="{{items}}" wx:key="id">
+      <view bindtap="openDetail" data-id="{{item.id}}">
+        <view class="row row--between">
+          <view class="row">
+            <text class="tag tag--brand">{{item.subject_name}}</text>
+            <text class="tag">{{item.grade_name}}</text>
+            <text class="tag">{{item.type_label}} · {{item.difficulty_name}}</text>
+          </view>
+          <text wx:if="{{source == 'custom'}}" class="badge {{item.status == 'active' ? 'badge--ok' : 'badge--muted'}}">{{item.status_label}}</text>
+        </view>
+        <view class="text strong clamp-2" style="margin-top:16rpx">{{item.stem}}</view>
+      </view>
+      <view wx:if="{{source == 'custom'}}" class="divider"></view>
+      <view wx:if="{{source == 'custom'}}" class="row">
+        <view class="btn btn-plain btn-sm grow gap-12" bindtap="openDetail" data-id="{{item.id}}">预览</view>
+        <view class="btn btn-soft btn-sm grow gap-12" bindtap="goEdit" data-id="{{item.id}}">编辑</view>
+        <view class="btn btn-plain btn-sm grow gap-12" bindtap="toggle" data-id="{{item.id}}">{{item.status == 'active' ? '停用' : '启用'}}</view>
+        <view class="btn btn-danger btn-sm grow" bindtap="remove" data-id="{{item.id}}">删除</view>
+      </view>
+    </view>
+
+    <view class="hint" wx:if="{{source == 'builtin'}}">内置题由运营后台维护，家长端只读；停用科目会影响候选题集合，但不删除题目。</view>
+  </block>
+
+  <view wx:if="{{source == 'custom'}}" class="fab" bindtap="goEdit">+</view>
+
+  <view class="mask" wx:if="{{detail.visible}}" bindtap="closeDetail"></view>
+  <view class="sheet" wx:if="{{detail.visible}}">
+    <view class="sheet-title">题目预览</view>
+    <view class="sheet-desc">{{detail.subject_name}} · {{detail.grade_name}} · {{detail.type_label}} · {{detail.difficulty_name}}</view>
+    <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
+      <view class="title">{{detail.stem}}</view>
+    </view>
+    <view class="kv" wx:for="{{detail.options}}" wx:key="key">
+      <text class="kv-key">{{index + 1}}. {{item.text}}</text>
+      <text wx:if="{{item.correct}}" class="badge badge--ok">正确答案</text>
+    </view>
+    <view class="field" style="margin-top:20rpx">
+      <view class="field-label">解析</view>
+      <view class="text">{{detail.explanation}}</view>
+    </view>
+    <button class="btn btn-plain btn-block" bindtap="closeDetail">关闭</button>
+  </view>
+</view>

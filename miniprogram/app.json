@@ -1,0 +1,57 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/content/content",
+    "pages/wrong/wrong",
+    "pages/mine/mine",
+    "pages/pair/pair",
+    "pages/device/device",
+    "pages/rules/rules",
+    "pages/questions/questions",
+    "pages/question-edit/question-edit",
+    "pages/child-edit/child-edit",
+    "pages/settings/settings"
+  ],
+  "window": {
+    "navigationBarTitleText": "先答后看",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f7fb",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#9aa3b5",
+    "selectedColor": "#3b6bff",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "assets/tab/home.png",
+        "selectedIconPath": "assets/tab/home-on.png"
+      },
+      {
+        "pagePath": "pages/content/content",
+        "text": "内容",
+        "iconPath": "assets/tab/content.png",
+        "selectedIconPath": "assets/tab/content-on.png"
+      },
+      {
+        "pagePath": "pages/wrong/wrong",
+        "text": "错题",
+        "iconPath": "assets/tab/wrong.png",
+        "selectedIconPath": "assets/tab/wrong-on.png"
+      },
+      {
+        "pagePath": "pages/mine/mine",
+        "text": "我的",
+        "iconPath": "assets/tab/mine.png",
+        "selectedIconPath": "assets/tab/mine-on.png"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
+}

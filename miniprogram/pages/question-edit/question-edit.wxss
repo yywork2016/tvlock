@@ -1,0 +1,30 @@
+.option-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 18rpx;
+}
+
+.option-radio {
+    width: 56rpx;
+    height: 56rpx;
+    border-radius: 50%;
+    border: 2rpx solid #d8deea;
+    color: #8a94a8;
+    font-size: 25rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 18rpx;
+    flex-shrink: 0;
+}
+
+.option-radio--on {
+    background: #3b6bff;
+    border-color: #3b6bff;
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.page {
+    padding-bottom: 64rpx;
+}

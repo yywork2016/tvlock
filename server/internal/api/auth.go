@@ -23,28 +23,36 @@ func (h *Handler) devLogin(c *gin.Context) {
 		return
 	}
 
-	now := time.Now()
-	expires := now.Add(h.cfg.ParentTokenTTL)
-	claims := jwt.MapClaims{
-		"sub": user.ID,
-		"typ": "parent",
-		"iat": now.Unix(),
-		"exp": expires.Unix(),
-	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := token.SignedString([]byte(h.cfg.JWTSecret))
+	token, expiresIn, err := h.issueParentToken(user.ID)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 
 	ok(c, gin.H{
-		"access_token": signed,
+		"access_token": token,
 		"token_type":   "Bearer",
-		"expires_in":   int(h.cfg.ParentTokenTTL.Seconds()),
+		"expires_in":   expiresIn,
+		"login_mode":   "dev-login",
 		"user":         user,
 		"family":       family,
 		"children":     children,
 		"is_new":       isNew,
 	})
+}
+
+// issueParentToken 是家长 JWT 的唯一签发入口，dev-login 与 wx-login 共用。
+func (h *Handler) issueParentToken(userID string) (string, int, error) {
+	now := time.Now()
+	claims := jwt.MapClaims{
+		"sub": userID,
+		"typ": "parent",
+		"iat": now.Unix(),
+		"exp": now.Add(h.cfg.ParentTokenTTL).Unix(),
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(h.cfg.JWTSecret))
+	if err != nil {
+		return "", 0, err
+	}
+	return signed, int(h.cfg.ParentTokenTTL.Seconds()), nil
 }

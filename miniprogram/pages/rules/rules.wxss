@@ -1,0 +1,14 @@
+.switch-row {
+    display: flex;
+    align-items: center;
+    padding: 16rpx 0;
+    border-bottom: 2rpx solid #f2f4f9;
+}
+
+.switch-row:last-child {
+    border-bottom: none;
+}
+
+.page {
+    padding-bottom: 64rpx;
+}

@@ -1,0 +1,26 @@
+.scan-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 44rpx 24rpx;
+    border: 3rpx dashed #c9d8ff;
+    border-radius: 22rpx;
+    background: #f7faff;
+}
+
+.scan-icon {
+    width: 108rpx;
+    height: 108rpx;
+    border-radius: 26rpx;
+    background: #eaf0ff;
+    color: #3b6bff;
+    font-size: 62rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 20rpx;
+}
+
+.page {
+    padding-bottom: 48rpx;
+}

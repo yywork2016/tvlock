@@ -21,3 +21,6 @@ server/bin/
 # 系统文件
 Thumbs.db
 .DS_Store
+
+# WorkBuddy 应用卡（含本机绝对路径，不入库）
+*.genie

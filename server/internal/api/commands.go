@@ -74,6 +74,7 @@ func (h *Handler) createCommand(c *gin.Context) {
 		cmd.Status = "delivered"
 	}
 	h.audit("parent", h.userFromCtx(c), "device.command", device.ID, gin.H{"type": req.Type, "payload": data}, c.ClientIP())
+	h.publishCommandEvent(device.ID, "created", cmd.ID, cmd.Status)
 
 	ok(c, gin.H{
 		"command_id": cmd.ID,

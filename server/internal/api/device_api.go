@@ -287,7 +287,11 @@ func (h *Handler) reportState(device *store.Device, in stateInput) error {
 	if source == "" {
 		source = "app"
 	}
-	return h.st.ReportState(device.ID, childID, in.Phase, in.RemainingSeconds, in.DailyUsedSeconds, in.SessionStartedAt, source, in.Offline)
+	if err := h.st.ReportState(device.ID, childID, in.Phase, in.RemainingSeconds, in.DailyUsedSeconds, in.SessionStartedAt, source, in.Offline); err != nil {
+		return err
+	}
+	h.publishDeviceState(device)
+	return nil
 }
 
 func (h *Handler) reportStateREST(c *gin.Context) {

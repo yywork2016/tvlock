@@ -1,0 +1,23 @@
+{
+  "description": "先答后看 · 家长掌控端（锁屏小课堂）",
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "folder",
+        "value": ".workbuddy"
+      }
+    ],
+    "include": []
+  },
+  "setting": {
+    "bundle": false,
+    "es6": true,
+    "minified": true,
+    "postcss": true,
+    "urlCheck": false
+  },
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "projectname": "先答后看",
+  "miniprogramRoot": "./"
+}

@@ -18,6 +18,8 @@ type Config struct {
 	AdminUser        string
 	AdminPassword    string
 	AdminDefaultCred bool
+	WxAppID          string
+	WxAppSecret      string
 }
 
 func Load() Config {
@@ -36,6 +38,8 @@ func Load() Config {
 		AdminUser:        adminUser,
 		AdminPassword:    adminPassword,
 		AdminDefaultCred: !userSet || !passSet,
+		WxAppID:          env("KIDSLOCK_WX_APPID", ""),
+		WxAppSecret:      env("KIDSLOCK_WX_APPSECRET", ""),
 	}
 }
 

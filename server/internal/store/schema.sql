@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS wrong_questions (
     last_seen_at    TEXT,
     next_review_at  TEXT,
     status          TEXT NOT NULL DEFAULT 'pending',
+    pinned          INTEGER NOT NULL DEFAULT 0,
     UNIQUE (child_id, question_source, question_id)
 );
 
@@ -203,3 +204,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     ip          TEXT,
     created_at  TEXT NOT NULL
 );
+
+-- 家长端设置：PIN 摘要与订阅套餐按家庭隔离，M2 不接支付，套餐由运营侧写入。
+CREATE TABLE IF NOT EXISTS family_settings (
+    family_id   TEXT PRIMARY KEY,
+    pin_hash    TEXT NOT NULL DEFAULT '',
+    plan        TEXT NOT NULL DEFAULT 'free',
+    updated_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attempts_time ON attempts(answered_at);
+CREATE INDEX IF NOT EXISTS idx_wrong_child ON wrong_questions(child_id, status);
+CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(device_id, created_at DESC);
+

@@ -1,0 +1,10 @@
+.device-remaining {
+    font-size: 64rpx;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+.page {
+    padding-bottom: 48rpx;
+}

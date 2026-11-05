@@ -1,0 +1,413 @@
+// 真实服务端适配层：与 server/internal/api 的 /v1 家长端接口一一对应。
+// 页面只依赖 utils/store.js，本文件负责把服务端字段归一化成页面使用的形状。
+
+const { request, KEYS, makeError } = require('./request.js');
+const { DEFAULT_CONFIG } = require('../config.js');
+const fmt = require('./format.js');
+
+function wxLoginCode() {
+  return new Promise((resolve, reject) => {
+    wx.login({
+      success(res) {
+        if (res.code) resolve(res.code);
+        else reject(makeError('WX_LOGIN', '微信登录失败，请重试'));
+      },
+      fail(error) {
+        reject(makeError('WX_LOGIN', '微信登录失败，请重试', error));
+      },
+    });
+  });
+}
+
+function normalizeChild(child, familyId) {
+  const source = child || {};
+  return {
+    id: source.id || '',
+    family_id: source.family_id || familyId || '',
+    name: source.name || '孩子',
+    grade: Number(source.grade) || 0,
+    avatar: source.avatar || '',
+  };
+}
+
+function normalizeSession(data) {
+  const session = {
+    login_mode: data.login_mode || 'wx-login',
+    user: data.user || { id: '', nickname: '微信用户', wx_openid: '' },
+    family: data.family || { id: '', name: '我的家庭' },
+    children: Array.isArray(data.children) ? data.children : [],
+  };
+  session.children = session.children.map(child => normalizeChild(child, session.family.id));
+  return session;
+}
+
+async function login() {
+  const code = await wxLoginCode();
+  let data;
+  try {
+    data = await request({
+      path: '/v1/auth/wx-login',
+      method: 'POST',
+      data: { code, nickname: '' },
+      auth: false,
+    });
+  } catch (error) {
+    if (error.code !== 'NOT_IMPLEMENTED' && error.code !== 'API_40401') throw error;
+    // 服务端未配置 KIDSLOCK_WX_APPID/SECRET 时，用本机稳定 openid 走 dev-login。
+    let openid = '';
+    try {
+      openid = wx.getStorageSync(KEYS.devOpenid) || '';
+    } catch (e) {
+      openid = '';
+    }
+    if (!openid) {
+      openid = 'wxdev_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
+      try {
+        wx.setStorageSync(KEYS.devOpenid, openid);
+      } catch (e) {
+        // 忽略
+      }
+    }
+    data = await request({
+      path: '/v1/auth/dev-login',
+      method: 'POST',
+      data: { openid, nickname: '微信用户' },
+      auth: false,
+    });
+    data.login_mode = 'dev-login';
+  }
+  if (data.access_token) {
+    try {
+      wx.setStorageSync(KEYS.token, data.access_token);
+    } catch (e) {
+      // 忽略
+    }
+  }
+  return normalizeSession(data);
+}
+
+function normalizeState(raw) {
+  if (!raw) return null;
+  return {
+    phase: fmt.normalizePhase(raw.phase),
+    remaining_seconds: Number(raw.remaining_seconds) || 0,
+    daily_used_seconds: Number(raw.daily_used_seconds) || 0,
+    child_id: raw.child_id || '',
+    updated_at: raw.updated_at || '',
+  };
+}
+
+function normalizeDevice(payload) {
+  const device = payload.device || payload;
+  const state = normalizeState(payload.state || device.state);
+  return {
+    id: device.id || '',
+    name: device.name || '客厅电视',
+    model: device.model || '',
+    brand: device.brand || '',
+    status: device.status || 'unbound',
+    online: payload.online === true,
+    last_seen_at: device.last_seen_at || '',
+    default_child_id: device.default_child_id || (state ? state.child_id : ''),
+    config: Object.assign({}, DEFAULT_CONFIG, payload.config || {}),
+    config_version: payload.config_version || (payload.config && payload.config.version) || 1,
+    state,
+    today_usage: payload.today_usage || null,
+    children: Array.isArray(payload.children) ? payload.children : [],
+  };
+}
+
+async function listChildren() {
+  const data = await request({ path: '/v1/children' });
+  return (data.items || []).map(item => normalizeChild(item));
+}
+
+async function getDevices() {
+  const result = await Promise.all([
+    request({ path: '/v1/devices' }),
+    listChildren().catch(() => []),
+  ]);
+  const items = Array.isArray(result[0].items) ? result[0].items : [];
+  const children = result[1];
+  return items.map(item => normalizeDevice(Object.assign({}, item, { children })));
+}
+
+async function getDevice(id) {
+  const data = await request({ path: '/v1/devices/' + id });
+  const payload = Object.assign({}, data);
+  if (!Array.isArray(payload.children) || !payload.children.length) {
+    payload.children = await listChildren().catch(() => []);
+  } else {
+    payload.children = payload.children.map(item => normalizeChild(item));
+  }
+  return normalizeDevice(payload);
+}
+
+function unbindDevice(id) {
+  return request({ path: '/v1/devices/' + id, method: 'DELETE' });
+}
+
+async function getConfig(id) {
+  const data = await request({ path: '/v1/devices/' + id + '/config' });
+  return Object.assign({}, DEFAULT_CONFIG, data || {});
+}
+
+async function updateConfig(id, patch) {
+  const data = await request({ path: '/v1/devices/' + id + '/config', method: 'PUT', data: patch });
+  return Object.assign({}, DEFAULT_CONFIG, data || {});
+}
+
+function sendCommand(id, type, payload, expiresInSeconds) {
+  const body = { type: type, payload: payload || {} };
+  if (expiresInSeconds) body.expires_in_seconds = expiresInSeconds;
+  return request({ path: '/v1/devices/' + id + '/commands', method: 'POST', data: body });
+}
+
+async function getCommand(id) {
+  const data = await request({ path: '/v1/commands/' + id });
+  const command = data.command || {};
+  return {
+    id: command.id || id,
+    type: command.type || '',
+    status: command.status || 'pending',
+    created_at: command.created_at || '',
+    acked_at: command.acked_at || '',
+    device_online: data.device_online === true,
+  };
+}
+
+async function listCommands(deviceId) {
+  const data = await request({ path: '/v1/devices/' + deviceId + '/commands', data: { limit: 20 } });
+  return (data.items || []).map(item => ({
+    id: item.id || '',
+    device_id: item.device_id || deviceId,
+    type: item.type || '',
+    status: item.status || 'pending',
+    created_at: item.created_at || '',
+    acked_at: item.acked_at || '',
+  }));
+}
+
+async function pairDevice(payload) {
+  const data = await request({ path: '/v1/devices/pair', method: 'POST', data: payload });
+  return {
+    device: normalizeDevice(Object.assign({}, data, { online: true, children: data.children || [] })),
+    child: data.child || null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 家庭 / 孩子档案
+// ---------------------------------------------------------------------------
+
+async function getFamily() {
+  const data = await request({ path: '/v1/family' });
+  return data.family || {};
+}
+
+function updateFamily(name) {
+  return request({ path: '/v1/family', method: 'PUT', data: { name } });
+}
+
+function saveChild(payload) {
+  const input = payload || {};
+  const body = { name: input.name, grade: Number(input.grade) || 0, avatar: input.avatar || '' };
+  if (input.id) {
+    return request({ path: '/v1/children/' + input.id, method: 'PUT', data: body })
+      .then(normalizeChild);
+  }
+  return request({ path: '/v1/children', method: 'POST', data: body }).then(normalizeChild);
+}
+
+function removeChild(id) {
+  return request({ path: '/v1/children/' + id, method: 'DELETE' });
+}
+
+// ---------------------------------------------------------------------------
+// 题库
+// ---------------------------------------------------------------------------
+
+function normalizeQuestion(item) {
+  const source = item || {};
+  return {
+    id: source.id || '',
+    source: source.source === 'custom' ? 'custom' : 'builtin',
+    subject: source.subject || 'math',
+    grade: Number(source.grade) || 1,
+    type: source.type || 'choice',
+    stem: source.stem || '',
+    options: Array.isArray(source.options) ? source.options : [],
+    correct_index: Number(source.correct_index) || 0,
+    explanation: source.explanation || '',
+    difficulty: source.difficulty || 'normal',
+    status: source.status === 'active' ? 'active' : 'disabled',
+    created_at: source.created_at || '',
+    updated_at: source.updated_at || '',
+  };
+}
+
+async function listQuestions(params) {
+  const options = params || {};
+  const query = {};
+  if (options.source) query.source = options.source;
+  if (options.subject) query.subject = options.subject;
+  if (options.grade !== undefined && options.grade !== null && options.grade !== '') query.grade = options.grade;
+  if (options.keyword) query.keyword = options.keyword;
+  const data = await request({ path: '/v1/questions', data: query });
+  let items = (data.items || []).map(normalizeQuestion);
+  // 后端 builtin 语义为「所有非家庭自定义题」，这里统一成页面的两类标签。
+  if (options.source === 'builtin') items = items.filter(item => item.source === 'builtin');
+  if (options.source === 'custom') items = items.filter(item => item.source === 'custom');
+  return items;
+}
+
+function questionBody(payload) {
+  const input = payload || {};
+  return {
+    subject: input.subject || 'math',
+    grade: Number(input.grade) || 1,
+    type: input.type || 'choice',
+    stem: input.stem,
+    options: input.options || [],
+    correct_index: Number(input.correct_index) || 0,
+    explanation: input.explanation || '',
+    difficulty: input.difficulty || 'normal',
+    status: input.status === 'disabled' || input.status === 'inactive' ? 'disabled' : 'active',
+  };
+}
+
+function saveQuestion(payload) {
+  const input = payload || {};
+  const body = questionBody(input);
+  const target = input.id
+    ? request({ path: '/v1/custom-questions/' + input.id, method: 'PUT', data: body })
+    : request({ path: '/v1/custom-questions', method: 'POST', data: body });
+  return target.then(normalizeQuestion);
+}
+
+function removeQuestion(id) {
+  return request({ path: '/v1/custom-questions/' + id, method: 'DELETE' });
+}
+
+function toggleQuestion(id) {
+  return request({ path: '/v1/custom-questions/' + id + '/toggle', method: 'POST', data: {} })
+    .then(normalizeQuestion);
+}
+
+// ---------------------------------------------------------------------------
+// 错题本
+// ---------------------------------------------------------------------------
+
+function normalizeWrong(item) {
+  const source = item || {};
+  const status = source.status || 'pending';
+  return {
+    id: source.id || '',
+    child_id: source.child_id || '',
+    question_id: source.question_id || '',
+    question_source: source.question_source || 'builtin',
+    wrong_count: Number(source.wrong_count) || 0,
+    correct_streak: Number(source.correct_streak) || 0,
+    last_wrong_at: source.last_wrong_at || '',
+    next_review_at: source.next_review_at || '',
+    status,
+    pinned: !!source.pinned,
+    stem: source.stem || '题目已删除',
+    subject: source.subject || '',
+    subject_name: source.subject ? fmt.subjectName(source.subject) : '未分类',
+    grade: Number(source.grade) || 0,
+    grade_name: fmt.gradeName(source.grade),
+    options: Array.isArray(source.options) ? source.options : [],
+    correct_index: Number(source.correct_index) || 0,
+    explanation: source.explanation || '',
+    difficulty: source.difficulty || '',
+    child_name: source.child_name || '未知',
+    last_wrong_text: fmt.relativeTime(source.last_wrong_at),
+    next_review_text: source.next_review_at ? fmt.relativeTime(source.next_review_at) : '不再自动回流',
+    status_label: status === 'mastered' ? '已掌握' : status === 'archived' ? '已归档' : '待复习',
+  };
+}
+
+async function listWrongQuestions(params) {
+  const options = params || {};
+  const query = {};
+  if (options.child_id) query.child_id = options.child_id;
+  if (options.subject) query.subject = options.subject;
+  if (options.include_archived === true) query.include_archived = 'true';
+  const data = await request({ path: '/v1/wrong-questions', data: query });
+  return (data.items || []).map(normalizeWrong);
+}
+
+function updateWrongQuestion(id, action) {
+  return request({ path: '/v1/wrong-questions/' + id + '/actions', method: 'POST', data: { action } })
+    .then(normalizeWrong);
+}
+
+// ---------------------------------------------------------------------------
+// 报表 / PIN / 订阅
+// ---------------------------------------------------------------------------
+
+function todayReport(childId) {
+  const query = childId ? { child_id: childId } : {};
+  return request({ path: '/v1/reports/today', data: query });
+}
+
+async function recentAttempts(childId, limit) {
+  const query = { limit: limit || 5 };
+  if (childId) query.child_id = childId;
+  const data = await request({ path: '/v1/reports/recent-attempts', data: query });
+  return (data.items || []).map(item => ({
+    id: item.id || '',
+    child_name: item.child_name || '孩子',
+    stem: item.stem || '一道题目',
+    subject_name: item.subject ? fmt.subjectName(item.subject) : '',
+    is_correct: !!item.is_correct,
+    time_text: fmt.relativeTime(item.answered_at),
+  }));
+}
+
+function getPin() {
+  return request({ path: '/v1/family/pin' });
+}
+
+function setPin(pin) {
+  return request({ path: '/v1/family/pin', method: 'PUT', data: { pin } });
+}
+
+function verifyPin(pin) {
+  return request({ path: '/v1/family/pin/verify', method: 'POST', data: { pin } });
+}
+
+function getSubscription() {
+  return request({ path: '/v1/subscription' });
+}
+
+module.exports = {
+  login,
+  getFamily,
+  updateFamily,
+  getDevices,
+  getDevice,
+  unbindDevice,
+  getConfig,
+  updateConfig,
+  sendCommand,
+  getCommand,
+  listCommands,
+  pairDevice,
+  listChildren,
+  saveChild,
+  removeChild,
+  listQuestions,
+  saveQuestion,
+  removeQuestion,
+  toggleQuestion,
+  listWrongQuestions,
+  updateWrongQuestion,
+  todayReport,
+  recentAttempts,
+  getPin,
+  setPin,
+  verifyPin,
+  getSubscription,
+};

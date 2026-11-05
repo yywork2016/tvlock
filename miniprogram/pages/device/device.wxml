@@ -1,0 +1,86 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="loading">正在加载设备…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view class="title gap-8">加载失败</view>
+    <view class="sub gap-24">{{error}}</view>
+    <button class="btn btn-primary btn-block" bindtap="refresh">重试</button>
+  </view>
+
+  <block wx:else>
+    <view class="card card--brand">
+      <view class="row row--between">
+        <view class="row">
+          <view class="dot dot--{{view.onlineTone}}"></view>
+          <text class="title-lg">{{view.name}}</text>
+        </view>
+        <text class="badge badge--light">{{view.onlineLabel}}</text>
+      </view>
+      <view class="sub" style="margin-top:12rpx">{{view.brand}} {{view.model}}</view>
+      <view class="divider" style="background:rgba(255,255,255,.25)"></view>
+      <view class="row row--between">
+        <view>
+          <view class="sub">{{view.phaseDesc}}</view>
+          <view class="device-remaining">{{view.remainingText}}</view>
+        </view>
+        <view class="badge badge--light">{{view.phaseLabel}}</view>
+      </view>
+      <view class="row row--between" style="margin-top:18rpx">
+        <text class="sub">{{view.childName}}</text>
+        <text class="sub">今日 {{view.dailyUsedText}} / {{view.dailyLimitText}}</text>
+      </view>
+      <view class="small" style="margin-top:12rpx">最后同步：{{view.lastSeenText}}</view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view>
+          <view class="title">生效中的规则</view>
+          <view class="small">配置版本 v{{view.configVersion}}</view>
+        </view>
+        <view class="section-action" bindtap="goRules">编辑 ›</view>
+      </view>
+      <view class="divider"></view>
+      <view class="kv" wx:for="{{configRows}}" wx:key="key">
+        <text class="kv-key">{{item.key}}</text>
+        <text class="kv-value">{{item.value}}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-16">最近指令</view>
+      <view wx:if="{{!commands.length}}" class="small">还没有下发过指令</view>
+      <view class="list-item" wx:for="{{commands}}" wx:key="id">
+        <view class="grow">
+          <view class="text strong">{{item.label}}</view>
+          <view class="small">{{item.time_text}}</view>
+        </view>
+        <view class="badge badge--{{item.tone}}">{{item.status_label}}</view>
+      </view>
+      <view class="hint" style="margin-top:16rpx">指令有效期 10 分钟；设备离线时留在服务端，超时作废并提示「未送达」。</view>
+    </view>
+
+    <view class="card card--tight" bindtap="openUnbind">
+      <view class="row row--between">
+        <view>
+          <view class="text strong" style="color:#e14b42">解绑这台电视</view>
+          <view class="small">解绑后设备令牌吊销，电视回到配对页</view>
+        </view>
+        <text class="list-arrow">›</text>
+      </view>
+    </view>
+  </block>
+
+  <view class="mask" wx:if="{{sheet.visible}}" bindtap="closeSheet"></view>
+  <view class="sheet" wx:if="{{sheet.visible}}">
+    <view class="sheet-title">确认解绑设备？</view>
+    <view class="sheet-desc">这是高风险操作：电视会清除家庭配置并回到配对页，需要重新扫码才能使用。</view>
+    <view wx:if="{{pinEnabled}}" class="field">
+      <view class="field-label">请输入家长 PIN</view>
+      <input class="input" type="number" password maxlength="6" placeholder="6 位数字" value="{{sheet.pin}}" bindinput="onPinInput" />
+    </view>
+    <view class="row">
+      <button class="btn btn-plain grow gap-12" bindtap="closeSheet">取消</button>
+      <button class="btn btn-danger grow" bindtap="confirmUnbind">确认解绑</button>
+    </view>
+  </view>
+</view>

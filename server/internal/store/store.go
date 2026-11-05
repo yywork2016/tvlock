@@ -60,6 +60,37 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate %q: %w", firstLine(stmt), err)
 		}
 	}
+	return s.ensureColumns()
+}
+
+// ensureColumns 兼容 M2 已存在的数据库：CREATE TABLE IF NOT EXISTS 不会补新列。
+func (s *Store) ensureColumns() error {
+	rows, err := s.DB.Query(`PRAGMA table_info(wrong_questions)`)
+	if err != nil {
+		return fmt.Errorf("inspect wrong_questions: %w", err)
+	}
+	defer rows.Close()
+
+	hasPinned := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return fmt.Errorf("scan wrong_questions schema: %w", err)
+		}
+		if name == "pinned" {
+			hasPinned = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !hasPinned {
+		if _, err := s.DB.Exec(`ALTER TABLE wrong_questions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add wrong_questions.pinned: %w", err)
+		}
+	}
 	return nil
 }
 
