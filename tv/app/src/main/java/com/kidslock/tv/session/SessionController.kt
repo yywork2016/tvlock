@@ -66,6 +66,7 @@ class SessionController(
     private var started = false
     private var screenOffAt = 0L
     private var questionShownAt = 0L
+    private var todayEndDayKey: String = ""
 
     /**
      * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
@@ -102,7 +103,11 @@ class SessionController(
             return
         }
 
-        val baseSeconds = config.baseMinutes * 60L
+        // 系统时间被往回调时，日界 / 关机时长 / PIN 锁定全部不可信，直接重新锁定。
+        if (clockRolledBack()) {
+            beginRound()
+            return
+        }
         val shutdownGap = if (config.lastSeenWallMillis > 0L) {
             System.currentTimeMillis() - config.lastSeenWallMillis
         } else {
@@ -111,7 +116,8 @@ class SessionController(
         when {
             config.locked -> beginRound()
             config.remainingSeconds <= 0L -> beginRound()
-            shutdownGap > baseSeconds -> startUnlocked(baseSeconds.toInt())
+            // 关机超过一个观看时段 = 先答题再看，绝不能白送一整段时长。
+            shutdownGap > config.baseMinutes * 60L -> beginRound()
             else -> startUnlocked(config.remainingSeconds.toInt())
         }
     }
@@ -150,7 +156,64 @@ class SessionController(
         val now = SystemClock.elapsedRealtime()
         if (now < cooldownUntil) return
 
-        if (optionIndex == current.correctIndex) {
+        val quiz = remoteQuiz
+        if (current.correctIndex < 0) {
+            // 新版服务端不在下发题目时暴露答案：交给 /attempts/check 同步判分。
+            if (quiz == null) {
+                feedback = FeedbackKind.GRADING_FAILED
+                feedbackAt = now
+                publish()
+                return
+            }
+            feedback = FeedbackKind.GRADING
+            feedbackAt = now
+            publish()
+            val record = quiz.newAttempt(
+                question = current,
+                answerIndex = optionIndex,
+                durationMs = (now - questionShownAt).coerceAtLeast(0L),
+                answeredAt = ApiClient.nowServerTs()
+            )
+            quiz.check(
+                record,
+                onResult = { result ->
+                    if (question === current && phase == LockPhase.LOCKED && feedback == FeedbackKind.GRADING) {
+                        if (result.explanation.isNotEmpty()) {
+                            question = current.copy(explanation = result.explanation)
+                        }
+                        applyAnswerResult(result.isCorrect)
+                    }
+                },
+                onError = {
+                    // 判分失败一律不解锁；记录入队补传（幂等），允许换一题重试。
+                    quiz.submit(record)
+                    if (question === current && phase == LockPhase.LOCKED && feedback == FeedbackKind.GRADING) {
+                        feedback = FeedbackKind.GRADING_FAILED
+                        feedbackAt = SystemClock.elapsedRealtime()
+                        publish()
+                    }
+                }
+            )
+            return
+        }
+
+        applyAnswerResult(optionIndex == current.correctIndex)
+        // 旧版服务端 / 本地判分：在线题仍走批量上报，本地题服务端不认识。
+        if (current.serveId != null) {
+            quiz?.submit(
+                quiz.newAttempt(
+                    question = current,
+                    answerIndex = optionIndex,
+                    durationMs = (now - questionShownAt).coerceAtLeast(0L),
+                    answeredAt = ApiClient.nowServerTs()
+                )
+            )
+        }
+    }
+
+    private fun applyAnswerResult(isCorrect: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (isCorrect) {
             streak += 1
             feedback = FeedbackKind.CORRECT
             feedbackAt = now
@@ -165,31 +228,42 @@ class SessionController(
             feedback = FeedbackKind.WRONG
             feedbackAt = now
         }
-        // 服务端题目异步上报；本地题不上报（服务端题库里没有对应 ID）。
-        if (current.serveId != null) {
-            remoteQuiz?.submit(
-                remoteQuiz.newAttempt(
-                    question = current,
-                    answerIndex = optionIndex,
-                    durationMs = (now - questionShownAt).coerceAtLeast(0L),
-                    answeredAt = ApiClient.nowServerTs()
-                )
-            )
-        }
         publish()
     }
 
     fun dismissWrongFeedback() {
-        if (phase != LockPhase.LOCKED || feedback != FeedbackKind.WRONG) return
+        if (phase != LockPhase.LOCKED) return
         val now = SystemClock.elapsedRealtime()
-        if (now - feedbackAt < WRONG_DISMISS_MS) return
-        moveToNextQuestion(now)
+        when (feedback) {
+            FeedbackKind.GRADING_FAILED -> moveToNextQuestion(now)
+            FeedbackKind.WRONG -> {
+                if (now - feedbackAt < WRONG_DISMISS_MS) return
+                moveToNextQuestion(now)
+            }
+            else -> return
+        }
         publish()
     }
 
     /** 由前台服务每 500ms 调用一次。 */
     fun tick() {
         val now = SystemClock.elapsedRealtime()
+        if (clockRolledBack()) {
+            beginRound()
+            return
+        }
+        if (phase == LockPhase.TODAY_END) {
+            val day = config.todayKey()
+            if (todayEndDayKey.isEmpty()) {
+                todayEndDayKey = day
+            } else if (day != todayEndDayKey) {
+                todayEndDayKey = ""
+                beginRound()
+                return
+            }
+        } else {
+            todayEndDayKey = ""
+        }
         when (phase) {
             LockPhase.UNLOCKED -> tickUnlocked(now)
             LockPhase.LOCKED -> tickLocked(now)
@@ -369,6 +443,10 @@ class SessionController(
     }
 
     private fun tickLocked(now: Long) {
+        if (feedback == FeedbackKind.GRADING && now - feedbackAt >= GRADING_TIMEOUT_MS) {
+            feedback = FeedbackKind.GRADING_FAILED
+            feedbackAt = now
+        }
         if (feedback == FeedbackKind.WRONG && now - feedbackAt >= WRONG_FEEDBACK_MILLIS) {
             moveToNextQuestion(now)
         }
@@ -478,7 +556,7 @@ class SessionController(
         if (requiredCorrectFor(childNow) > 1) return base
         if (!config.wrongReductionEnabled) return base
         if (wrongCount < 2) return base
-        return max(MIN_DURATION_SECONDS, (config.baseMinutes - 2 * (wrongCount - 1)) * 60)
+        return max(MIN_DURATION_SECONDS, (config.baseMinutes - config.wrongPenaltyMinutes * (wrongCount - 1)) * 60)
     }
 
     private fun requiredCorrectFor(childNow: ChildProfile?): Int {
@@ -486,6 +564,22 @@ class SessionController(
         if (override > 0) return override.coerceIn(1, 3)
         if (childNow == null) return 1
         return if (childNow.grade >= 3) 2 else 1
+    }
+
+    /** 家长「发起验证 / 提前结束」：中断当前观看，立即回到答题锁屏。 */
+    fun interruptWatching() {
+        if (phase == LockPhase.UNLOCKED) {
+            remainingSeconds = 0
+            config.remainingSeconds = 0L
+            config.locked = true
+            beginRound()
+        }
+    }
+
+    /** 墙钟被往回调超过 5 分钟时，所有基于日期的限制都要重新校验。 */
+    private fun clockRolledBack(): Boolean {
+        val last = config.lastSeenWallMillis
+        return last > 0L && System.currentTimeMillis() + CLOCK_TOLERANCE_MS < last
     }
 
     private fun publish() {
@@ -521,6 +615,8 @@ class SessionController(
 
     private companion object {
         const val CORRECT_FEEDBACK_MS = 1500L
+        const val GRADING_TIMEOUT_MS = 8_000L
+        const val CLOCK_TOLERANCE_MS = 5 * 60 * 1000L
         const val WRONG_FEEDBACK_MILLIS = 5000L
         const val WRONG_DISMISS_MS = 3000L
         const val THINK_COOLDOWN_MILLIS = 5000L

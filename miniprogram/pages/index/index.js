@@ -209,6 +209,8 @@ Page({
       return;
     }
     const confirm = CONFIRM[key] || { title: '确认下发指令？', desc: '' };
+    // 同一次操作（含失败后重试）共用一个幂等键，避免重复下发两条指令。
+    this.pendingRequestId = 'cmd_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
     this.setData({
       sheet: {
         visible: true,
@@ -240,7 +242,8 @@ Page({
     });
     try {
       const payload = sheet.key === 'temp_unlock' ? { minutes: sheet.minutes } : {};
-      const result = await store.sendCommand(deviceId, sheet.key, payload, 600);
+      const result = await store.sendCommand(deviceId, sheet.key, payload, 600, this.pendingRequestId);
+      this.pendingRequestId = null;
       this.setData({ commandStateText: '已下发，等待电视回执…' });
       this.pollCommand(result.command_id, 0);
       await this.refresh();
@@ -260,6 +263,12 @@ Page({
         if (command.status === 'acked') {
           this.setData({ commandStateText: '电视已执行 · ' + fmt.relativeTime(command.acked_at) });
           wx.showToast({ title: '已执行', icon: 'success' });
+          await this.refresh();
+          return;
+        }
+        if (command.status === 'failed') {
+          this.setData({ commandStateText: command.failure_text || '设备不支持或执行失败' });
+          wx.showToast({ title: '指令执行失败', icon: 'none' });
           await this.refresh();
           return;
         }

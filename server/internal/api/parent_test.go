@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
+	"kidslock/server/internal/config"
 	"kidslock/server/internal/store"
 )
 
@@ -75,7 +77,23 @@ func TestParentContentAPIs(t *testing.T) {
 	if !strings.Contains(string(env.Data), `"plan":"free"`) {
 		t.Fatalf("unexpected default subscription: %s", env.Data)
 	}
-	env = ts.mustCall("PUT", "/v1/subscription", parent, gin.H{"plan": "monthly"}, 200)
+	// 家长不能自助提权，套餐只能由运营后台写入。
+	ts.mustCall("PUT", "/v1/subscription", parent, gin.H{"plan": "monthly"}, 403)
+	env = ts.mustCall("GET", "/v1/subscription", parent, nil, 200)
+	if !strings.Contains(string(env.Data), `"plan":"free"`) {
+		t.Fatalf("self-service plan upgrade must not take effect: %s", env.Data)
+	}
+	famEnv := ts.mustCall("GET", "/v1/family", parent, nil, 200)
+	var fam struct {
+		Family struct {
+			ID string `json:"id"`
+		} `json:"family"`
+	}
+	if err := json.Unmarshal(famEnv.Data, &fam); err != nil || fam.Family.ID == "" {
+		t.Fatalf("family decode: %v %s", err, famEnv.Data)
+	}
+	admin := adminLogin(t, ts)
+	ts.mustCall("PUT", "/v1/admin/families/"+fam.Family.ID+"/subscription", admin, gin.H{"plan": "monthly"}, 200)
 	env = ts.mustCall("GET", "/v1/subscription", parent, nil, 200)
 	if !strings.Contains(string(env.Data), `"custom_questions":true`) {
 		t.Fatalf("paid features not enabled: %s", env.Data)
@@ -242,6 +260,108 @@ func TestParentCommandHistoryAndWS(t *testing.T) {
 	if err == nil {
 		badConn.Close()
 		t.Fatal("parent ws without token should be rejected")
+	}
+}
+
+func TestCommandIdempotency(t *testing.T) {
+	ts := newTestServer(t)
+	parent := parentLogin(t, ts)
+	env := ts.mustCall("POST", "/v1/devices/pairing-tokens", "", gin.H{"client_id": "tv-idem-01"}, 200)
+	var pairing struct {
+		DeviceID string `json:"device_id"`
+		Code     string `json:"pairing_code"`
+	}
+	if err := json.Unmarshal(env.Data, &pairing); err != nil {
+		t.Fatalf("pairing decode: %v", err)
+	}
+	ts.mustCall("POST", "/v1/devices/pair", parent, gin.H{"pairing_code": pairing.Code, "device_name": "客厅电视"}, 200)
+
+	body := gin.H{"type": "lock", "payload": gin.H{}, "client_request_id": "lock-20261105-001"}
+	path := "/v1/devices/" + pairing.DeviceID + "/commands"
+	env = ts.mustCall("POST", path, parent, body, 200)
+	var first struct {
+		CommandID string `json:"command_id"`
+		Duplicate bool   `json:"duplicate"`
+	}
+	if err := json.Unmarshal(env.Data, &first); err != nil || first.CommandID == "" || first.Duplicate {
+		t.Fatalf("first command: %s (%v)", env.Data, err)
+	}
+	env = ts.mustCall("POST", path, parent, body, 200)
+	var second struct {
+		CommandID string `json:"command_id"`
+		Duplicate bool   `json:"duplicate"`
+	}
+	if err := json.Unmarshal(env.Data, &second); err != nil {
+		t.Fatalf("second command decode: %v", err)
+	}
+	if !second.Duplicate || second.CommandID != first.CommandID {
+		t.Fatalf("idempotency key did not reuse command: first=%s second=%s", env.Data, first.CommandID)
+	}
+	env = ts.mustCall("GET", path, parent, nil, 200)
+	var list struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(env.Data, &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("expected exactly one command, got %s (%v)", env.Data, err)
+	}
+	// 非法幂等键必须拒绝，避免把任意内容写进唯一索引。
+	ts.mustCall("POST", path, parent, gin.H{"type": "lock", "client_request_id": "bad key!"}, 400)
+}
+
+func TestEntitlementGate(t *testing.T) {
+	// 门禁默认关闭（M2 免费试点）；本用例显式开启，验证 §19 的服务端拦截与开通后放行。
+	ts := newTestServerWithConfig(t, func(cfg *config.Config) { cfg.EnforceEntitlements = true })
+	parent := parentLogin(t, ts)
+
+	questionBody := gin.H{
+		"subject": "math", "grade": 2, "type": "choice", "stem": "5 + 7 = ?",
+		"options": []string{"10", "11", "12"}, "correct_index": 2, "difficulty": "easy",
+	}
+	env := ts.mustCall("POST", "/v1/custom-questions", parent, questionBody, 403)
+	if env.Code != 40302 || env.Message != "upgrade_required" {
+		t.Fatalf("expected upgrade_required, got code=%d message=%q", env.Code, env.Message)
+	}
+	ts.mustCall("GET", "/v1/reports/recent-attempts", parent, nil, 403)
+	ts.mustCall("POST", "/v1/wrong-questions/w_any/actions", parent, gin.H{"action": "pin"}, 403)
+
+	famEnv := ts.mustCall("GET", "/v1/family", parent, nil, 200)
+	var fam struct {
+		Family struct {
+			ID string `json:"id"`
+		} `json:"family"`
+	}
+	if err := json.Unmarshal(famEnv.Data, &fam); err != nil || fam.Family.ID == "" {
+		t.Fatalf("family decode: %v %s", err, famEnv.Data)
+	}
+	admin := adminLogin(t, ts)
+	ts.mustCall("PUT", "/v1/admin/families/"+fam.Family.ID+"/subscription", admin, gin.H{"plan": "monthly"}, 200)
+	ts.mustCall("POST", "/v1/custom-questions", parent, questionBody, 200)
+	ts.mustCall("GET", "/v1/reports/recent-attempts", parent, nil, 200)
+}
+
+func TestWrongReviewDeferredAfterServe(t *testing.T) {
+	ts := newTestServer(t)
+	now := store.Now()
+	if _, err := ts.st.DB.Exec(`INSERT INTO wrong_questions
+		(id, child_id, question_source, question_id, wrong_count, correct_streak, last_wrong_at, next_review_at, status)
+		VALUES ('w_defer_01', 'c_defer', 'builtin', 'q_g1_math_01', 1, 0, ?, ?, 'pending')`,
+		store.TS(now.Add(-time.Hour)), store.TS(now.Add(-time.Minute))); err != nil {
+		t.Fatalf("seed wrong question: %v", err)
+	}
+	q, err := ts.st.DueWrongQuestion("c_defer", []string{"math"}, "", now)
+	if err != nil || q.ID != "q_g1_math_01" {
+		t.Fatalf("due wrong question: %v %+v", err, q)
+	}
+	// 下发后顺延 10 分钟：立刻再取题不能重复命中同一道错题。
+	ts.st.DeferWrongReview("c_defer", q.ID, now.Add(10*time.Minute))
+	if _, err := ts.st.DueWrongQuestion("c_defer", []string{"math"}, "", now); err != sql.ErrNoRows {
+		t.Fatalf("wrong question should be deferred, got err=%v", err)
+	}
+	q2, err := ts.st.DueWrongQuestion("c_defer", []string{"math"}, "", now.Add(11*time.Minute))
+	if err != nil || q2.ID != q.ID {
+		t.Fatalf("wrong question should become due again: err=%v q=%+v", err, q2)
 	}
 }
 

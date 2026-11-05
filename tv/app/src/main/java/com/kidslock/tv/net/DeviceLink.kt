@@ -154,7 +154,6 @@ class DeviceLink(
                                 }
                                 config.deviceToken = issued
                                 poll.deviceId?.let { config.deviceId = it }
-                                config.configVersion = poll.configVersion
                                 onBound()
                                 return@launch
                             }
@@ -200,7 +199,7 @@ class DeviceLink(
             config.baseMinutes = remote.unlockMinutes.coerceIn(1, 120)
             config.dailyLimitMinutes = remote.dailyLimitMinutes.coerceAtLeast(0)
             config.remainingMode = when (remote.showTimer) {
-                "last_minute", "last" -> 1
+                "last_minute", "last", "final60" -> 1
                 "hidden", "never", "off" -> 2
                 else -> 0
             }
@@ -208,6 +207,9 @@ class DeviceLink(
             config.cooldownEnabled = remote.cooldown
             config.requiredCorrectOverride = remote.requiredCorrect.coerceIn(0, 3)
             config.wrongReductionEnabled = remote.wrongReduction
+            config.wrongPenaltyMinutes = remote.penaltyMinutesPerWrong
+            config.offlineDurationScale = remote.offlineDurationScale.toFloat()
+            config.offlineMaxRoundsPerDay = remote.offlineMaxRoundsPerDay
             config.configVersion = remote.version
         } catch (e: Exception) {
             // 配置拉不到时用本地设置继续工作，不阻塞锁屏。
@@ -228,9 +230,20 @@ class DeviceLink(
                     if (!beat.wsOnline) connectWebSocket()
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: ApiException) {
+                    if (e.httpCode == 401 || e.apiCode == 40101) {
+                        // 令牌被吊销 / 丢失：清掉本机身份重新进入配对，避免僵死。
+                        mainHandler.post {
+                            config.clearServerIdentity()
+                            remoteQuiz.clearQueue()
+                            AppGraph.session.onServerRevoked()
+                            restart()
+                        }
+                        return@launch
+                    }
+                    // 其余网络错误静默重试。
                 } catch (e: Exception) {
                     // 断网是常态，静默重试；恢复联网后 flush 会补传积压。
-                    // 不改动 LinkState，避免家长端看到一闪而过的「连接失败」。
                 }
             }
         }
@@ -288,7 +301,7 @@ class DeviceLink(
         }
     }
 
-    /** 指令一律回 ack，否则服务端状态永远停在 delivered。 */
+    /** 指令按真实执行结果回执；未实现的指令如实标 unsupported，不伪造成功。 */
     private fun handleCommand(name: String, frame: JSONObject) {
         val commandId = frame.optString("command_id")
         val payload = frame.optJSONObject("data") ?: JSONObject()
@@ -296,21 +309,31 @@ class DeviceLink(
         val childId = payload.optString("child_id")
         mainHandler.post {
             val session = AppGraph.session
-            when (name) {
-                "lock", "release_parent_lock", "end_temp_unlock" -> session.resumeProtection()
-                "temp_unlock" -> session.parentUnlock(minutes)
+            val result = when (name) {
+                "lock" -> { session.pauseProtection(); "ok" }
+                "release_parent_lock" -> { session.resumeProtection(); "ok" }
+                "end_temp_unlock" -> { session.interruptWatching(); "ok" }
+                "verify" -> { session.interruptWatching(); "ok" }
+                "temp_unlock" -> { session.parentUnlock(minutes); "ok" }
                 "switch_child" -> {
-                    if (Children.find(childId) != null) session.chooseChild(childId)
+                    if (Children.find(childId) != null) { session.chooseChild(childId); "ok" }
+                    else "unsupported"
                 }
-                "verify", "capture" -> Unit // M0 未实现远程抓拍/验证，先回执避免卡住指令队列
+                // 远程抓拍需要截图上传通道，M0 未实现。
+                else -> "unsupported"
             }
-        }
-        if (commandId.isNotEmpty()) {
-            val ack = JSONObject()
-                .put("type", "command.ack")
-                .put("command_id", commandId)
-                .put("data", JSONObject().put("result", "ok"))
-            ws?.send(ack.toString())
+            if (commandId.isNotEmpty()) {
+                // reason 会随 result_json 落库，家长端可显示具体失败原因而不是泛化的「失败」。
+                val ackData = JSONObject().put("result", result)
+                if (result == "unsupported") {
+                    ackData.put("reason", "当前电视版本不支持该指令")
+                }
+                val ack = JSONObject()
+                    .put("type", "command.ack")
+                    .put("command_id", commandId)
+                    .put("data", ackData)
+                ws?.send(ack.toString())
+            }
         }
     }
 

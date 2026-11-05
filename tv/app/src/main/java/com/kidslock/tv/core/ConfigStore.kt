@@ -126,6 +126,26 @@ class ConfigStore(context: Context) {
             prefs.edit().putInt(KEY_REQUIRED_CORRECT, value).apply()
         }
 
+    /** 家长配置的「每答错一题折减分钟数」，替代旧版硬编码的 2 分钟。 */
+    var wrongPenaltyMinutes: Int
+        get() = prefs.getInt(KEY_WRONG_PENALTY_MINUTES, 2)
+        set(value) {
+            prefs.edit().putInt(KEY_WRONG_PENALTY_MINUTES, value.coerceIn(0, 10)).apply()
+        }
+
+    /** 离线规则（方案 §10）：时长系数与每日离线轮数上限，TV 后续离线闭环使用。 */
+    var offlineDurationScale: Float
+        get() = prefs.getFloat(KEY_OFFLINE_DURATION_SCALE, 0.5f)
+        set(value) {
+            prefs.edit().putFloat(KEY_OFFLINE_DURATION_SCALE, value.coerceIn(0.1f, 1f)).apply()
+        }
+
+    var offlineMaxRoundsPerDay: Int
+        get() = prefs.getInt(KEY_OFFLINE_MAX_ROUNDS, 3)
+        set(value) {
+            prefs.edit().putInt(KEY_OFFLINE_MAX_ROUNDS, value.coerceIn(1, 20)).apply()
+        }
+
     /** 重启后仍然锁定的标记。 */
     var locked: Boolean
         get() = prefs.getBoolean(KEY_LOCKED, true)
@@ -288,6 +308,9 @@ class ConfigStore(context: Context) {
             .remove(KEY_EXPLANATION)
             .remove(KEY_COOLDOWN)
             .remove(KEY_REQUIRED_CORRECT)
+            .remove(KEY_WRONG_PENALTY_MINUTES)
+            .remove(KEY_OFFLINE_DURATION_SCALE)
+            .remove(KEY_OFFLINE_MAX_ROUNDS)
             .apply()
     }
 
@@ -309,6 +332,9 @@ class ConfigStore(context: Context) {
         const val KEY_EXPLANATION = "explanation_enabled"
         const val KEY_COOLDOWN = "cooldown_enabled"
         const val KEY_REQUIRED_CORRECT = "required_correct"
+        const val KEY_WRONG_PENALTY_MINUTES = "wrong_penalty_minutes"
+        const val KEY_OFFLINE_DURATION_SCALE = "offline_duration_scale"
+        const val KEY_OFFLINE_MAX_ROUNDS = "offline_max_rounds_per_day"
         const val KEY_LOCKED = "locked"
         const val KEY_REMAINING_SECONDS = "remaining_seconds"
         const val KEY_LAST_SEEN = "last_seen_wall"

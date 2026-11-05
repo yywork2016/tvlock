@@ -63,32 +63,44 @@ func (s *Store) migrate() error {
 	return s.ensureColumns()
 }
 
-// ensureColumns 兼容 M2 已存在的数据库：CREATE TABLE IF NOT EXISTS 不会补新列。
+// ensureColumns 兼容已存在的数据库：CREATE TABLE IF NOT EXISTS 不会补新列。
+// 每新增一列都在这里登记，避免升级后运行期 "no such column"。
 func (s *Store) ensureColumns() error {
-	rows, err := s.DB.Query(`PRAGMA table_info(wrong_questions)`)
-	if err != nil {
-		return fmt.Errorf("inspect wrong_questions: %w", err)
+	additions := []struct {
+		table, column, ddl string
+	}{
+		{"wrong_questions", "pinned", `ALTER TABLE wrong_questions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`},
+		{"device_configs", "difficulty", `ALTER TABLE device_configs ADD COLUMN difficulty TEXT NOT NULL DEFAULT 'normal'`},
+		{"commands", "result_json", `ALTER TABLE commands ADD COLUMN result_json TEXT`},
+		{"commands", "client_request_id", `ALTER TABLE commands ADD COLUMN client_request_id TEXT`},
 	}
-	defer rows.Close()
-
-	hasPinned := false
-	for rows.Next() {
-		var cid, notNull, pk int
-		var name, colType string
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return fmt.Errorf("scan wrong_questions schema: %w", err)
+	for _, add := range additions {
+		rows, err := s.DB.Query(`PRAGMA table_info(` + add.table + `)`)
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", add.table, err)
 		}
-		if name == "pinned" {
-			hasPinned = true
+		found := false
+		for rows.Next() {
+			var cid, notNull, pk int
+			var name, colType string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan %s schema: %w", add.table, err)
+			}
+			if name == add.column {
+				found = true
+			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if !hasPinned {
-		if _, err := s.DB.Exec(`ALTER TABLE wrong_questions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return fmt.Errorf("add wrong_questions.pinned: %w", err)
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if !found {
+			if _, err := s.DB.Exec(add.ddl); err != nil {
+				return fmt.Errorf("add %s.%s: %w", add.table, add.column, err)
+			}
 		}
 	}
 	return nil

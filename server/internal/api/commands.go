@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -24,6 +25,24 @@ type commandReq struct {
 	Type             string          `json:"type"`
 	Payload          json.RawMessage `json:"payload"`
 	ExpiresInSeconds int             `json:"expires_in_seconds"`
+	ClientRequestID  string          `json:"client_request_id"`
+}
+
+// clientRequestKey 只允许可打印的安全字符，避免把任意长的内容写进唯一索引。
+func clientRequestKey(raw string) (string, error) {
+	key := strings.TrimSpace(raw)
+	if key == "" {
+		return "", nil
+	}
+	if len(key) > 128 {
+		return "", badRequest("client_request_id too long")
+	}
+	for _, r := range key {
+		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '_' && r != '-' {
+			return "", badRequest("client_request_id contains invalid characters")
+		}
+	}
+	return key, nil
 }
 
 func (h *Handler) createCommand(c *gin.Context) {
@@ -41,6 +60,9 @@ func (h *Handler) createCommand(c *gin.Context) {
 		fail(c, badRequest("unsupported command type"))
 		return
 	}
+	if req.Type == "capture" && !h.requireFeature(c, "remote_capture") {
+		return
+	}
 	payload := string(req.Payload)
 	if payload == "" || payload == "null" {
 		payload = "{}"
@@ -54,9 +76,26 @@ func (h *Handler) createCommand(c *gin.Context) {
 		ttl = time.Duration(req.ExpiresInSeconds) * time.Second
 	}
 
-	cmd, err := h.st.CreateCommand(device.ID, req.Type, payload, h.userFromCtx(c), ttl)
+	requestKey, err := clientRequestKey(req.ClientRequestID)
 	if err != nil {
 		fail(c, err)
+		return
+	}
+	cmd, duplicate, err := h.st.CreateCommand(device.ID, req.Type, payload, h.userFromCtx(c), requestKey, ttl)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if duplicate {
+		// 幂等重放：只回原来的指令，不再向设备推送、不再广播，避免重复执行。
+		ok(c, gin.H{
+			"command_id":        cmd.ID,
+			"type":              cmd.Type,
+			"status":            cmd.Status,
+			"expires_at":        cmd.ExpiresAt,
+			"duplicate":         true,
+			"client_request_id": cmd.ClientRequestID,
+		})
 		return
 	}
 
@@ -77,10 +116,11 @@ func (h *Handler) createCommand(c *gin.Context) {
 	h.publishCommandEvent(device.ID, "created", cmd.ID, cmd.Status)
 
 	ok(c, gin.H{
-		"command_id": cmd.ID,
-		"type":       cmd.Type,
-		"status":     cmd.Status,
-		"expires_at": cmd.ExpiresAt,
+		"command_id":        cmd.ID,
+		"type":              cmd.Type,
+		"status":            cmd.Status,
+		"expires_at":        cmd.ExpiresAt,
+		"client_request_id": cmd.ClientRequestID,
 	})
 }
 
@@ -95,7 +135,15 @@ func (h *Handler) getCommand(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	var payload any
+	var payload, result any
 	_ = json.Unmarshal([]byte(cmd.PayloadJSON), &payload)
-	ok(c, gin.H{"command": cmd, "payload": payload, "device_online": h.hub.Online(device.ID)})
+	if cmd.ResultJSON != "" {
+		_ = json.Unmarshal([]byte(cmd.ResultJSON), &result)
+	}
+	ok(c, gin.H{
+		"command":       cmd,
+		"payload":       payload,
+		"result":        result,
+		"device_online": h.hub.Online(device.ID),
+	})
 }

@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS device_configs (
     daily_limit_minutes  INTEGER NOT NULL DEFAULT 60,
     subjects_json        TEXT NOT NULL,
     show_timer           TEXT NOT NULL DEFAULT 'always',
+    difficulty           TEXT NOT NULL DEFAULT 'normal',
     show_explanation     INTEGER NOT NULL DEFAULT 1,
     wrong_review         INTEGER NOT NULL DEFAULT 1,
     cooldown             INTEGER NOT NULL DEFAULT 1,
@@ -189,10 +190,17 @@ CREATE TABLE IF NOT EXISTS commands (
     created_at    TEXT NOT NULL,
     delivered_at  TEXT,
     acked_at      TEXT,
+    result_json   TEXT,
+    client_request_id TEXT,
     expires_at    TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_commands_device ON commands(device_id, status);
+
+-- 家长端下发指令的幂等键：同一台设备上重复提交同一操作只落一条指令。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_commands_idempotency
+    ON commands(device_id, client_request_id)
+    WHERE client_request_id IS NOT NULL AND client_request_id <> '';
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id          TEXT PRIMARY KEY,

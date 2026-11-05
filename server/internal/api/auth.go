@@ -14,6 +14,10 @@ type devLoginReq struct {
 
 // devLogin 是 M2 阶段的 Mock 家长登录，后续替换为微信 code2Session。
 func (h *Handler) devLogin(c *gin.Context) {
+	if !h.cfg.DevLoginEnabled {
+		fail(c, forbidden("dev login is disabled; configure KIDSLOCK_WX_APPID/SECRET, or set KIDSLOCK_DEV_LOGIN=true for local development"))
+		return
+	}
 	var req devLoginReq
 	_ = c.ShouldBindJSON(&req)
 

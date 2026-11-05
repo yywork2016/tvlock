@@ -19,6 +19,42 @@ function wxLoginCode() {
   });
 }
 
+// 指令幂等键：同一次家长操作重试时复用，服务端按 (device_id, client_request_id) 去重。
+function newRequestId() {
+  return 'cmd_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
+}
+
+// 设备回执里的 unsupported / failed 语义转成家长端可读文案。
+function commandFailure(raw) {
+  if (!raw) return '';
+  let value = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch (error) {
+      return '';
+    }
+  }
+  if (!value || typeof value !== 'object') return '';
+  if (value.reason) return String(value.reason);
+  if (value.unsupported) return '当前电视版本不支持该指令';
+  if (value.error) return String(value.error);
+  return '';
+}
+
+function normalizeCommand(command, fallbackId) {
+  const item = command || {};
+  return {
+    id: item.id || fallbackId || '',
+    device_id: item.device_id || '',
+    type: item.type || '',
+    status: item.status || 'pending',
+    created_at: item.created_at || '',
+    acked_at: item.acked_at || '',
+    failure_text: commandFailure(item.result_json || item.result),
+  };
+}
+
 function normalizeChild(child, familyId) {
   const source = child || {};
   return {
@@ -52,7 +88,7 @@ async function login() {
       auth: false,
     });
   } catch (error) {
-    if (error.code !== 'NOT_IMPLEMENTED' && error.code !== 'API_40401') throw error;
+    if (['NOT_IMPLEMENTED', 'NOT_FOUND', 'API_40401'].indexOf(error.code) < 0) throw error;
     // 服务端未配置 KIDSLOCK_WX_APPID/SECRET 时，用本机稳定 openid 走 dev-login。
     let openid = '';
     try {
@@ -68,12 +104,19 @@ async function login() {
         // 忽略
       }
     }
-    data = await request({
-      path: '/v1/auth/dev-login',
-      method: 'POST',
-      data: { openid, nickname: '微信用户' },
-      auth: false,
-    });
+    try {
+      data = await request({
+        path: '/v1/auth/dev-login',
+        method: 'POST',
+        data: { openid, nickname: '微信用户' },
+        auth: false,
+      });
+    } catch (fallbackError) {
+      if (fallbackError.code === 'FORBIDDEN') {
+        throw makeError('LOGIN_UNAVAILABLE', '服务端未配置微信登录且已关闭开发登录，请联系管理员配置 KIDSLOCK_WX_APPID/SECRET', fallbackError.detail);
+      }
+      throw fallbackError;
+    }
     data.login_mode = 'dev-login';
   }
   if (data.access_token) {
@@ -152,40 +195,36 @@ async function getConfig(id) {
   return Object.assign({}, DEFAULT_CONFIG, data || {});
 }
 
-async function updateConfig(id, patch) {
-  const data = await request({ path: '/v1/devices/' + id + '/config', method: 'PUT', data: patch });
+async function updateConfig(id, patch, expectedVersion) {
+  const body = Object.assign({}, patch || {});
+  const version = expectedVersion !== undefined && expectedVersion !== null
+    ? expectedVersion
+    : body.expected_version;
+  if (version) body.expected_version = Number(version);
+  const data = await request({ path: '/v1/devices/' + id + '/config', method: 'PUT', data: body });
   return Object.assign({}, DEFAULT_CONFIG, data || {});
 }
 
-function sendCommand(id, type, payload, expiresInSeconds) {
-  const body = { type: type, payload: payload || {} };
+function sendCommand(id, type, payload, expiresInSeconds, clientRequestId) {
+  const body = {
+    type: type,
+    payload: payload || {},
+    client_request_id: clientRequestId || newRequestId(),
+  };
   if (expiresInSeconds) body.expires_in_seconds = expiresInSeconds;
   return request({ path: '/v1/devices/' + id + '/commands', method: 'POST', data: body });
 }
 
 async function getCommand(id) {
   const data = await request({ path: '/v1/commands/' + id });
-  const command = data.command || {};
-  return {
-    id: command.id || id,
-    type: command.type || '',
-    status: command.status || 'pending',
-    created_at: command.created_at || '',
-    acked_at: command.acked_at || '',
-    device_online: data.device_online === true,
-  };
+  const command = normalizeCommand(Object.assign({}, data.command || {}, { result: data.result }), id);
+  command.device_online = data.device_online === true;
+  return command;
 }
 
 async function listCommands(deviceId) {
   const data = await request({ path: '/v1/devices/' + deviceId + '/commands', data: { limit: 20 } });
-  return (data.items || []).map(item => ({
-    id: item.id || '',
-    device_id: item.device_id || deviceId,
-    type: item.type || '',
-    status: item.status || 'pending',
-    created_at: item.created_at || '',
-    acked_at: item.acked_at || '',
-  }));
+  return (data.items || []).map(item => normalizeCommand(Object.assign({}, item, { device_id: item.device_id || deviceId })));
 }
 
 async function pairDevice(payload) {

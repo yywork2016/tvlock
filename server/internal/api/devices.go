@@ -26,6 +26,7 @@ func (h *Handler) listDevices(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	plan := h.planForFamily(h.familyFromCtx(c))
 	items := make([]gin.H, 0, len(devices))
 	for i := range devices {
 		d := &devices[i]
@@ -35,7 +36,7 @@ func (h *Handler) listDevices(c *gin.Context) {
 		}
 		// 首页卡片要用 unlock_minutes 计算倒计时进度，列表也带上配置与版本。
 		if cfg, err := h.st.Config(d.ID); err == nil {
-			item["config"] = h.configView(cfg)
+			item["config"] = h.configView(cfg, plan)
 			item["config_version"] = cfg.Version
 		}
 		items = append(items, item)
@@ -57,7 +58,7 @@ func (h *Handler) getDevice(c *gin.Context) {
 	resp := gin.H{
 		"device":         device,
 		"online":         h.hub.Online(device.ID),
-		"config":         h.configView(cfg),
+		"config":         h.configView(cfg, h.planForFamily(h.familyFromCtx(c))),
 		"config_version": cfg.Version,
 	}
 	if st, err := h.st.State(device.ID); err == nil && st != nil {
@@ -86,6 +87,8 @@ func (h *Handler) deleteDevice(c *gin.Context) {
 		return
 	}
 	h.hub.Send(device.ID, realtime.Message{Type: "device.revoked", ServerTime: store.TS(store.Now())})
+	// 立即断开该设备已建立的 WS，避免旧令牌连接继续上报/接收指令。
+	h.hub.DisconnectDevice(device.ID)
 	h.audit("parent", h.userFromCtx(c), "device.unbind", device.ID, nil, c.ClientIP())
 	h.publishFamilyEvent(c, "devices.updated", gin.H{"device_id": device.ID, "status": "unbound"})
 	ok(c, gin.H{"device_id": device.ID, "status": "unbound"})
@@ -111,7 +114,7 @@ func (h *Handler) getDeviceConfig(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	ok(c, h.configView(cfg))
+	ok(c, h.configView(cfg, h.planForDevice(device.ID)))
 }
 
 func (h *Handler) deviceConfig(c *gin.Context) {
@@ -125,7 +128,7 @@ func (h *Handler) deviceConfig(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	ok(c, h.configView(cfg))
+	ok(c, h.configView(cfg, h.planForDevice(device.ID)))
 }
 
 type configPatch struct {
@@ -133,6 +136,8 @@ type configPatch struct {
 	DailyLimitMinutes *int                `json:"daily_limit_minutes"`
 	Subjects          *[]string           `json:"subjects"`
 	ShowTimer         *string             `json:"show_timer"`
+	Difficulty        *string             `json:"difficulty"`
+	ExpectedVersion   *int                `json:"expected_version"`
 	ShowExplanation   *bool               `json:"show_explanation"`
 	WrongReview       *bool               `json:"wrong_review"`
 	Cooldown          *bool               `json:"cooldown"`
@@ -160,6 +165,11 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 	cfg, err := h.st.Config(device.ID)
 	if err != nil {
 		fail(c, err)
+		return
+	}
+	// 乐观锁：客户端带 expected_version 时，版本落后一律拒绝，避免多家长静默覆盖。
+	if patch.ExpectedVersion != nil && *patch.ExpectedVersion != cfg.Version {
+		fail(c, conflict("config version conflict, please refresh before saving"))
 		return
 	}
 
@@ -200,6 +210,15 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 			cfg.ShowTimer = *patch.ShowTimer
 		default:
 			fail(c, badRequest("show_timer must be always/final60/hidden"))
+			return
+		}
+	}
+	if patch.Difficulty != nil {
+		switch *patch.Difficulty {
+		case "easy", "normal", "hard":
+			cfg.Difficulty = *patch.Difficulty
+		default:
+			fail(c, badRequest("difficulty must be easy/normal/hard"))
 			return
 		}
 	}
@@ -261,12 +280,13 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	view := h.configView(cfg, h.planForFamily(h.familyFromCtx(c)))
 	h.hub.Send(device.ID, realtime.Message{
 		Type:       "config.updated",
-		Data:       gin.H{"version": cfg.Version, "config": h.configView(cfg)},
+		Data:       gin.H{"version": cfg.Version, "config": view},
 		ServerTime: store.TS(store.Now()),
 	})
 	h.audit("parent", h.userFromCtx(c), "device.config.update", device.ID, patch, c.ClientIP())
 	h.publishFamilyEvent(c, "config.updated", gin.H{"device_id": device.ID, "version": cfg.Version})
-	ok(c, h.configView(cfg))
+	ok(c, view)
 }

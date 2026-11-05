@@ -5,7 +5,7 @@
 
 const mock = require('./mock.js');
 const api = require('./api.js');
-const { KEYS } = require('./request.js');
+const { KEYS, setReauthHandler } = require('./request.js');
 
 const DEFAULT_CONNECTION = {
   mode: 'demo',
@@ -42,6 +42,30 @@ const REMOTE_METHODS = [
 let connection = Object.assign({}, DEFAULT_CONNECTION);
 let session = null;
 let ready = false;
+let loginPromise = null;
+let upgradePrompting = false;
+
+// 服务端 40302 统一提示，避免每个页面各写一遍「需要订阅版」。
+function showUpgrade(feature) {
+  if (upgradePrompting) return;
+  upgradePrompting = true;
+  wx.showModal({
+    title: '需要订阅版',
+    content: (feature || '该功能') + '属于订阅版权益。当前尚未接入微信虚拟支付，可在「订阅与权益」查看功能对比。',
+    confirmText: '查看权益',
+    cancelText: '知道了',
+    success(res) {
+      if (res.confirm) {
+        const app = typeof getApp === 'function' ? getApp() : null;
+        if (app && app.globalData) app.globalData.openSubscription = true;
+        wx.switchTab({ url: '/pages/mine/mine' });
+      }
+    },
+    complete() {
+      upgradePrompting = false;
+    },
+  });
+}
 
 function init() {
   if (ready) return;
@@ -86,6 +110,7 @@ function setConnection(next) {
     // 忽略
   }
   session = null;
+  loginPromise = null;
   return getConnection();
 }
 
@@ -109,17 +134,22 @@ function saveSession(value) {
   return value;
 }
 
-async function getSession() {
-  init();
-  if (isDemo()) {
-    if (!session || session.login_mode !== 'demo') return saveSession(await mock.login());
-    return session;
-  }
-  if (!session || session.login_mode === 'demo') return saveSession(await api.login());
-  return session;
+// 多个页面 onShow 同时触发、或 401 自动重登时只发一次登录请求。
+function ensureLogin(doLogin) {
+  if (loginPromise) return loginPromise;
+  loginPromise = Promise.resolve()
+    .then(doLogin)
+    .then(value => {
+      loginPromise = null;
+      return saveSession(value);
+    }, error => {
+      loginPromise = null;
+      throw error;
+    });
+  return loginPromise;
 }
 
-async function relogin() {
+function clearSession() {
   session = null;
   try {
     wx.removeStorageSync(KEYS.session);
@@ -127,14 +157,38 @@ async function relogin() {
   } catch (error) {
     // 忽略
   }
-  return getSession();
 }
+
+async function getSession() {
+  init();
+  if (isDemo()) {
+    if (!session || session.login_mode !== 'demo') return ensureLogin(() => mock.login());
+    return session;
+  }
+  if (!session || session.login_mode === 'demo') return ensureLogin(() => api.login());
+  return session;
+}
+
+async function relogin() {
+  clearSession();
+  loginPromise = null;
+  return ensureLogin(() => api.login());
+}
+
+// 401 时清掉内存里的 session（只清 storage 会导致 getSession 继续返回旧会话）。
+setReauthHandler(() => relogin());
 
 function call(name) {
   const args = Array.prototype.slice.call(arguments, 1);
   init();
   if (!isDemo() && REMOTE_METHODS.indexOf(name) >= 0) {
-    return api[name].apply(api, args);
+    return api[name].apply(api, args).catch(error => {
+      if (error && error.code === 'UPGRADE_REQUIRED') {
+        const data = error.serverData || {};
+        showUpgrade(data.feature_name || '该功能');
+      }
+      throw error;
+    });
   }
   if (typeof mock[name] !== 'function') {
     return Promise.reject(new Error('未实现的数据方法：' + name));
@@ -156,8 +210,8 @@ module.exports = {
   getDevice: function () { return call('getDevice', arguments[0]); },
   unbindDevice: function () { return call('unbindDevice', arguments[0]); },
   getConfig: function () { return call('getConfig', arguments[0]); },
-  updateConfig: function () { return call('updateConfig', arguments[0], arguments[1]); },
-  sendCommand: function () { return call('sendCommand', arguments[0], arguments[1], arguments[2], arguments[3]); },
+  updateConfig: function () { return call('updateConfig', arguments[0], arguments[1], arguments[2]); },
+  sendCommand: function () { return call('sendCommand', arguments[0], arguments[1], arguments[2], arguments[3], arguments[4]); },
   getCommand: function () { return call('getCommand', arguments[0]); },
   pairDevice: function () { return call('pairDevice', arguments[0]); },
 
@@ -190,6 +244,7 @@ module.exports = {
   resetDemo: async function () {
     const result = await call('resetDemo');
     session = null;
+    loginPromise = null;
     try {
       wx.removeStorageSync(KEYS.session);
     } catch (error) {

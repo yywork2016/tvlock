@@ -66,7 +66,9 @@ enum class LockPhase {
 enum class FeedbackKind {
     NONE,
     CORRECT,
-    WRONG
+    WRONG,
+    GRADING,
+    GRADING_FAILED
 }
 
 /** UI 直接消费的只读快照，由 SessionController 单向推送。 */

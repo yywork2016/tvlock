@@ -46,6 +46,14 @@ data class DeviceConfig(
     val cooldown: Boolean,
     val requiredCorrect: Int,
     val wrongReduction: Boolean,
+    val penaltyMinutesPerWrong: Int,
+    val masteryThreshold: Int,
+    val wrongReview: Boolean,
+    val difficulty: String,
+    val subjects: List<String>,
+    val offlineDurationScale: Double,
+    val offlineMaxRoundsPerDay: Int,
+    val plan: String,
     val version: Int,
     val updatedAt: String
 )
@@ -58,9 +66,15 @@ data class RemoteQuestion(
     val type: String,
     val stem: String,
     val options: List<String>,
-    val correctIndex: Int,
+    val correctIndex: Int?,
     val source: String,
     val serveId: String,
+    val explanation: String
+)
+
+data class GradingResult(
+    val isCorrect: Boolean,
+    val correctIndex: Int,
     val explanation: String
 )
 
@@ -206,6 +220,11 @@ class ApiClient(private val config: ConfigStore) {
     /** 3) 拉取家长下发的配置并落本地。 */
     suspend fun getConfig(): DeviceConfig {
         val data = call("GET", "/v1/device/config", auth = true)
+        val penalty = data.optJSONObject("penalty") ?: JSONObject()
+        val offline = data.optJSONObject("offline_rules") ?: JSONObject()
+        val entitlements = data.optJSONObject("entitlements") ?: JSONObject()
+        val subjectsArray = data.optJSONArray("subjects") ?: JSONArray()
+        val subjects = (0 until subjectsArray.length()).map { subjectsArray.optString(it) }
         return DeviceConfig(
             unlockMinutes = data.optInt("unlock_minutes", 10),
             dailyLimitMinutes = data.optInt("daily_limit_minutes", 60),
@@ -214,6 +233,14 @@ class ApiClient(private val config: ConfigStore) {
             cooldown = data.optBoolean("cooldown", true),
             requiredCorrect = data.optInt("required_correct", 0),
             wrongReduction = data.optBoolean("wrong_reduction", true),
+            penaltyMinutesPerWrong = penalty.optInt("minutes_per_wrong", 2).coerceIn(0, 10),
+            masteryThreshold = data.optInt("mastery_threshold", 2).coerceIn(1, 5),
+            wrongReview = data.optBoolean("wrong_review", true),
+            difficulty = data.optString("difficulty", "normal"),
+            subjects = subjects,
+            offlineDurationScale = offline.optDouble("duration_scale", 0.5),
+            offlineMaxRoundsPerDay = offline.optInt("max_rounds_per_day", 3).coerceIn(1, 20),
+            plan = entitlements.optString("plan", "free"),
             version = data.optInt("version"),
             updatedAt = data.optString("updated_at")
         )
@@ -238,7 +265,9 @@ class ApiClient(private val config: ConfigStore) {
             type = q.optString("type"),
             stem = q.optString("stem"),
             options = options,
-            correctIndex = q.optInt("correct_index", 0).coerceIn(0, options.size - 1),
+            correctIndex = if (q.has("correct_index")) {
+                q.optInt("correct_index").coerceIn(0, options.size - 1)
+            } else null,
             source = q.optString("source", "builtin"),
             serveId = q.optString("serve_id"),
             explanation = q.optString("explanation")
@@ -258,9 +287,22 @@ class ApiClient(private val config: ConfigStore) {
         }
         val errors = data.optJSONArray("errors") ?: JSONArray()
         for (i in 0 until errors.length()) {
-            errors.optJSONObject(i)?.optString("client_attempt_id")?.let { handled += it }
+            val item = errors.optJSONObject(i) ?: continue
+            // retryable=true 是服务端临时故障，保留在队列里下次重试，不丢弃。
+            if (item.optBoolean("retryable", false)) continue
+            item.optString("client_attempt_id")?.let { handled += it }
         }
         return handled
+    }
+
+    /** 5b) 在线题同步判分：正确答案只在作答之后返回。 */
+    suspend fun checkAttempt(record: AttemptRecord): GradingResult {
+        val data = call("POST", "/v1/device/attempts/check", record.toJson(), auth = true)
+        return GradingResult(
+            isCorrect = data.optBoolean("is_correct"),
+            correctIndex = data.optInt("correct_index", -1),
+            explanation = data.optString("explanation")
+        )
     }
 
     /** 6) 上报当前锁屏状态与今日用量。phase 必须是服务端白名单值。 */

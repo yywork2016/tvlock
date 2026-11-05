@@ -147,7 +147,23 @@ fun QuizScreen(
         when {
             ui.feedback == FeedbackKind.CORRECT -> CorrectFeedback(ui)
             ui.feedback == FeedbackKind.WRONG -> WrongFeedback(ui, showExplanation, onDismissWrong)
+            ui.feedback == FeedbackKind.GRADING -> GradingFeedback("正在批改，请稍候…", null)
+            ui.feedback == FeedbackKind.GRADING_FAILED -> GradingFeedback("判分失败，请检查网络后换一题", onDismissWrong)
             ui.cooldownSeconds > 0 -> CooldownFeedback(ui.cooldownSeconds)
+        }
+    }
+}
+
+@Composable
+private fun GradingFeedback(text: String, onRetry: (() -> Unit)?) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(text = text, fontSize = 16.sp, color = KidsLockColors.amber)
+        if (onRetry != null) {
+            TvButton(text = "换一题", onClick = onRetry)
         }
     }
 }

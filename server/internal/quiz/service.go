@@ -38,6 +38,9 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 	if cfg.WrongReview {
 		q, err := s.st.DueWrongQuestion(child.ID, cfg.Subjects, familyID, now)
 		if err == nil {
+			// 出题后先顺延复习时间，避免 TV 反复取题不作答时永远卡在同一道错题。
+			// 真正作答时 InsertAttempt 会按对错重新计算 24h / 48h。
+			s.st.DeferWrongReview(child.ID, q.ID, now.Add(10*time.Minute))
 			return shuffle(q), nil
 		}
 		if err != sql.ErrNoRows {
@@ -45,7 +48,7 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		}
 	}
 
-	// 优先级 3/4：年级 ∩ 科目候选集。
+	// 优先级 3/4：年级 ∩ 科目 ∩ 难度候选集。
 	candidates, err := s.st.InScopeQuestions(child.Grade, cfg.Subjects, familyID)
 	if err != nil {
 		return nil, err
@@ -59,6 +62,7 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 			}
 		}
 	}
+	candidates = filterDifficulty(candidates, cfg.Difficulty)
 	if len(candidates) == 0 {
 		return nil, ErrNoQuestion
 	}
@@ -76,6 +80,29 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		pool = candidates
 	}
 	return shuffle(&pool[rand.Intn(len(pool))]), nil
+}
+
+// filterDifficulty 让家长设置的 easy/normal/hard 真正作用在服务端出题上。
+// easy 只出简单题，normal 出简单+适中，hard 放开全部；题库不足时退回全集，
+// 避免因为过滤导致「无题可答」把孩子永久锁在屏外。
+func filterDifficulty(questions []store.Question, difficulty string) []store.Question {
+	allowed := map[string]bool{"easy": true, "normal": true, "hard": true, "": true}
+	switch difficulty {
+	case "easy":
+		allowed = map[string]bool{"easy": true, "": true}
+	case "normal":
+		allowed = map[string]bool{"easy": true, "normal": true, "": true}
+	}
+	out := make([]store.Question, 0, len(questions))
+	for _, q := range questions {
+		if allowed[q.Difficulty] {
+			out = append(out, q)
+		}
+	}
+	if len(out) == 0 {
+		return questions
+	}
+	return out
 }
 
 func filterCooldown(questions []store.Question, seen map[string]time.Time, window time.Duration) []store.Question {

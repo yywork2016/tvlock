@@ -1,25 +1,36 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Config 是服务端运行配置，全部通过环境变量注入，默认值只用于本地开发。
 type Config struct {
-	Addr             string
-	DBPath           string
-	JWTSecret        string
-	ParentTokenTTL   time.Duration
-	AdminTokenTTL    time.Duration
-	PairingTTL       time.Duration
-	CommandTTL       time.Duration
-	AdminUser        string
-	AdminPassword    string
-	AdminDefaultCred bool
-	WxAppID          string
-	WxAppSecret      string
+	Addr               string
+	DBPath             string
+	JWTSecret          string
+	JWTSecretGenerated bool
+	ParentTokenTTL     time.Duration
+	AdminTokenTTL      time.Duration
+	PairingTTL         time.Duration
+	CommandTTL         time.Duration
+	AdminUser          string
+	AdminPassword      string
+	AdminDefaultCred   bool
+	WxAppID            string
+	WxAppSecret        string
+	// DevLoginEnabled 默认关闭：dev-login 接受任意 openid，只能用于本地联调。
+	DevLoginEnabled bool
+	// ExposeAnswer 默认关闭：开启后 quiz/next 会明文下发正确答案下标，仅供旧版 TV 兼容。
+	ExposeAnswer bool
+	// EnforceEntitlements 控制 §19 的 Pro 功能服务端门禁。
+	// 方案明确 M2 为「免费家庭试点」，因此默认关闭；接入微信虚拟支付后置为 true 即全量生效。
+	EnforceEntitlements bool
 }
 
 func Load() Config {
@@ -27,19 +38,48 @@ func Load() Config {
 	adminPassword := env("KIDSLOCK_ADMIN_PASSWORD", "admin123")
 	_, userSet := lookupEnv("KIDSLOCK_ADMIN_USER")
 	_, passSet := lookupEnv("KIDSLOCK_ADMIN_PASSWORD")
+	secret, generated := loadJWTSecret()
 	return Config{
-		Addr:             env("KIDSLOCK_ADDR", ":8080"),
-		DBPath:           env("KIDSLOCK_DB", "./data/kidslock.db"),
-		JWTSecret:        env("KIDSLOCK_JWT_SECRET", "dev-secret-change-me"),
-		ParentTokenTTL:   time.Duration(envInt("KIDSLOCK_PARENT_TOKEN_HOURS", 12)) * time.Hour,
-		AdminTokenTTL:    time.Duration(envInt("KIDSLOCK_ADMIN_TOKEN_HOURS", 8)) * time.Hour,
-		PairingTTL:       time.Duration(envInt("KIDSLOCK_PAIRING_TTL_MINUTES", 5)) * time.Minute,
-		CommandTTL:       time.Duration(envInt("KIDSLOCK_COMMAND_TTL_MINUTES", 10)) * time.Minute,
-		AdminUser:        adminUser,
-		AdminPassword:    adminPassword,
-		AdminDefaultCred: !userSet || !passSet,
-		WxAppID:          env("KIDSLOCK_WX_APPID", ""),
-		WxAppSecret:      env("KIDSLOCK_WX_APPSECRET", ""),
+		Addr:                env("KIDSLOCK_ADDR", ":8080"),
+		DBPath:              env("KIDSLOCK_DB", "./data/kidslock.db"),
+		JWTSecret:           secret,
+		JWTSecretGenerated:  generated,
+		ParentTokenTTL:      time.Duration(envInt("KIDSLOCK_PARENT_TOKEN_HOURS", 12)) * time.Hour,
+		AdminTokenTTL:       time.Duration(envInt("KIDSLOCK_ADMIN_TOKEN_HOURS", 8)) * time.Hour,
+		PairingTTL:          time.Duration(envInt("KIDSLOCK_PAIRING_TTL_MINUTES", 5)) * time.Minute,
+		CommandTTL:          time.Duration(envInt("KIDSLOCK_COMMAND_TTL_MINUTES", 10)) * time.Minute,
+		AdminUser:           adminUser,
+		AdminPassword:       adminPassword,
+		AdminDefaultCred:    !userSet || !passSet,
+		WxAppID:             env("KIDSLOCK_WX_APPID", ""),
+		WxAppSecret:         env("KIDSLOCK_WX_APPSECRET", ""),
+		DevLoginEnabled:     envBool("KIDSLOCK_DEV_LOGIN", false),
+		ExposeAnswer:        envBool("KIDSLOCK_EXPOSE_ANSWER", false),
+		EnforceEntitlements: envBool("KIDSLOCK_ENTITLEMENTS_ENFORCE", false),
+	}
+}
+
+// loadJWTSecret 未显式配置时生成一次性随机密钥，避免任何可预测的默认值。
+// 代价是重启后旧 token 失效；生产必须设置 KIDSLOCK_JWT_SECRET。
+func loadJWTSecret() (string, bool) {
+	if v, ok := lookupEnv("KIDSLOCK_JWT_SECRET"); ok {
+		return v, false
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return hex.EncodeToString([]byte(strconv.FormatInt(time.Now().UnixNano(), 10))), true
+	}
+	return hex.EncodeToString(buf), true
+}
+
+func envBool(key string, fallback bool) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
 	}
 }
 

@@ -74,6 +74,7 @@ type Config struct {
 	DailyLimitMinutes int          `json:"daily_limit_minutes"`
 	Subjects          []string     `json:"subjects"`
 	ShowTimer         string       `json:"show_timer"`
+	Difficulty        string       `json:"difficulty"`
 	ShowExplanation   bool         `json:"show_explanation"`
 	WrongReview       bool         `json:"wrong_review"`
 	Cooldown          bool         `json:"cooldown"`
@@ -93,6 +94,7 @@ func DefaultConfig() Config {
 		DailyLimitMinutes: 60,
 		Subjects:          []string{"math", "pinyin", "english", "poetry"},
 		ShowTimer:         "always",
+		Difficulty:        "normal",
 		ShowExplanation:   true,
 		WrongReview:       true,
 		Cooldown:          true,
@@ -145,6 +147,9 @@ type Command struct {
 	DeliveredAt *string `json:"delivered_at,omitempty"`
 	AckedAt     *string `json:"acked_at,omitempty"`
 	ExpiresAt   string  `json:"expires_at"`
+	// ResultJSON 是设备回执（可能含 unsupported / reason），与指令 payload 分开存。
+	ResultJSON      string `json:"result_json,omitempty"`
+	ClientRequestID string `json:"client_request_id,omitempty"`
 }
 
 type DeviceState struct {

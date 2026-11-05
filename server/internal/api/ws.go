@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +18,19 @@ import (
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
-	CheckOrigin:     func(r *http.Request) bool { return true },
+	// 原生 TV / 小程序通常不带 Origin；浏览器来源必须与 Host 同源，
+	// 否则任意站点都能用窃取的 token 发起跨站 WebSocket 劫持。
+	CheckOrigin: func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
+		}
+		u, err := url.Parse(origin)
+		if err != nil {
+			return false
+		}
+		return strings.EqualFold(u.Host, r.Host)
+	},
 }
 
 type wsIncoming struct {
@@ -33,7 +47,7 @@ func (h *Handler) wsDevice(c *gin.Context) {
 	}
 	device, err := h.st.DeviceByTokenHash(hashToken(raw))
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, envelope{Code: codeUnauthorized, Message: "invalid device token"})
+		c.AbortWithStatusJSON(http.StatusUnauthorized, envelope{Code: codeUnauthorized, Message: "invalid device token", RequestID: requestID(c)})
 		return
 	}
 
@@ -104,12 +118,21 @@ func (h *Handler) wsDevice(c *gin.Context) {
 			if err != nil || cmd.DeviceID != device.ID {
 				continue
 			}
+			// 只允许未终结的指令被 ack，且回执不能覆盖指令原始 payload。
+			if cmd.Status != "pending" && cmd.Status != "delivered" {
+				continue
+			}
 			result := "{}"
-			if len(msg.Data) > 0 {
+			if len(msg.Data) > 0 && len(msg.Data) <= 4096 {
 				result = string(msg.Data)
 			}
-			_ = h.st.AckCommand(cmd.ID, result)
-			h.publishCommandEvent(device.ID, "acked", cmd.ID, "acked")
+			if strings.Contains(result, `"unsupported"`) {
+				if err := h.st.FailCommand(cmd.ID, result); err == nil {
+					h.publishCommandEvent(device.ID, "failed", cmd.ID, "failed")
+				}
+			} else if err := h.st.AckCommand(cmd.ID, result); err == nil {
+				h.publishCommandEvent(device.ID, "acked", cmd.ID, "acked")
+			}
 		case "state.report":
 			var in stateInput
 			if err := json.Unmarshal(msg.Data, &in); err != nil {
@@ -123,6 +146,10 @@ func (h *Handler) wsDevice(c *gin.Context) {
 			var req batchAttemptsReq
 			if err := json.Unmarshal(msg.Data, &req); err != nil {
 				_ = conn.WriteJSON(gin.H{"type": "error", "message": "invalid attempt.batch"})
+				continue
+			}
+			if len(req.Attempts) > 200 {
+				_ = conn.WriteJSON(gin.H{"type": "error", "message": "at most 200 attempts per batch"})
 				continue
 			}
 			results := make([]attemptResult, 0, len(req.Attempts))

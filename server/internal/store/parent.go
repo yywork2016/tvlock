@@ -473,7 +473,7 @@ func (s *Store) ListCommandsByDevice(deviceID string, limit int) ([]Command, err
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	rows, err := s.DB.Query(`SELECT `+commandColumns+` FROM commands
+	rows, err := s.DB.Query(`SELECT `+commandSelectColumns+` FROM commands
 		WHERE device_id = ? ORDER BY created_at DESC LIMIT ?`, deviceID, limit)
 	if err != nil {
 		return nil, err

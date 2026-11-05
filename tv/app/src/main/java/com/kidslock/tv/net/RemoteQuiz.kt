@@ -1,5 +1,7 @@
 package com.kidslock.tv.net
 
+import android.os.Handler
+import android.os.Looper
 import com.kidslock.tv.core.ConfigStore
 import com.kidslock.tv.core.QuizQuestion
 import com.kidslock.tv.core.Subject
@@ -25,6 +27,7 @@ class RemoteQuiz(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var cached: QuizQuestion? = null
     private var prefetching = false
@@ -105,6 +108,19 @@ class RemoteQuiz(
         }
     }
 
+    /** 在线题交给服务端判分；回调切回主线程，状态机始终保持单线程写入。 */
+    fun check(record: AttemptRecord, onResult: (GradingResult) -> Unit, onError: () -> Unit) {
+        scope.launch {
+            try {
+                val result = api.checkAttempt(record)
+                mainHandler.post { onResult(result) }
+            } catch (e: Exception) {
+                lastError = e.message
+                mainHandler.post { onError() }
+            }
+        }
+    }
+
     /** 设备被解绑 / 吊销时清掉积压，避免跨家庭串数据。 */
     fun clearQueue() {
         synchronized(lock) { persist(emptyList()) }
@@ -130,7 +146,7 @@ class RemoteQuiz(
         subject = Subject.fromServer(subject),
         stem = stem,
         options = options,
-        correctIndex = correctIndex,
+        correctIndex = correctIndex ?: -1,
         explanation = explanation.ifEmpty { "做完这题就能继续看啦" },
         serveId = serveId,
         source = source

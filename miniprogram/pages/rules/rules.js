@@ -115,13 +115,26 @@ Page({
         min_minutes: 2,
       },
     };
+    // 乐观锁：带上打开页面时读到的版本，避免两位家长同时修改时静默覆盖。
+    const expectedVersion = this.data.config && this.data.config.version;
     this.setData({ saving: true, error: '' });
     try {
-      await store.updateConfig(this.data.id, patch);
+      await store.updateConfig(this.data.id, patch, expectedVersion);
       wx.showToast({ title: '已保存', icon: 'success' });
       await this.refresh();
       this.setData({ saving: false });
     } catch (error) {
+      if (error.code === 'CONFLICT') {
+        // 服务端已拒绝写入，这里刷新成最新版本让用户重新确认，不假装保存成功。
+        await this.refresh();
+        wx.showModal({
+          title: '规则已被更新',
+          content: '另一位家长刚修改过规则，已为你刷新到最新版本，请确认后再保存。',
+          showCancel: false,
+        });
+        this.setData({ saving: false, error: '' });
+        return;
+      }
       this.setData({ saving: false, error: error.message || '保存失败' });
     }
   },

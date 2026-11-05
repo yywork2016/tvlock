@@ -36,14 +36,8 @@ func (h *Handler) pairingTokens(c *gin.Context) {
 		return
 	}
 
-	if device, err := h.st.DeviceByClientID(req.ClientID); err == nil && device.Status == "bound" {
-		fail(c, conflict("device already bound"))
-		return
-	} else if err != nil && err != sql.ErrNoRows {
-		fail(c, err)
-		return
-	}
-
+	// 已绑定设备也允许重新申请票据：device_token 丢失时 TV 可以自愈。
+	// 是否换发令牌由 pairDevice 校验家庭归属，避免被别的家庭抢绑。
 	caps := ""
 	if req.Capabilities != nil {
 		caps = mustJSON(req.Capabilities)
@@ -97,6 +91,11 @@ type pairDeviceReq struct {
 
 // pairDevice 由家长端发起：绑定设备到家庭、下发长期设备令牌（由 TV 通过 pairing-status 领取）。
 func (h *Handler) pairDevice(c *gin.Context) {
+	// 6 位码空间只有 90 万，必须限速，否则可被穷举抢绑他人设备。
+	if !h.pairLimiter.allow(c.ClientIP()) {
+		fail(c, tooMany("pairing attempts too frequent, please retry later"))
+		return
+	}
 	var req pairDeviceReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -104,6 +103,15 @@ func (h *Handler) pairDevice(c *gin.Context) {
 	}
 	if req.PairingToken == "" && req.PairingCode == "" {
 		fail(c, badRequest("pairing_token or pairing_code required"))
+		return
+	}
+	// 免费版只允许 1 台电视，Pro 允许 2 台；在真正消费配对码之前拦截。
+	devices, devicesErr := h.st.DevicesByFamily(h.familyFromCtx(c))
+	if devicesErr != nil {
+		fail(c, devicesErr)
+		return
+	}
+	if !h.requireQuota(c, "multi_device", len(devices), 1, 2) {
 		return
 	}
 
@@ -126,24 +134,30 @@ func (h *Handler) pairDevice(c *gin.Context) {
 		fail(c, expiredErr("pairing code expired"))
 		return
 	}
+	if pairing.Attempts >= maxPairingAttempts {
+		fail(c, tooMany("too many failed attempts for this pairing code"))
+		return
+	}
 
 	device, err := h.st.Device(pairing.DeviceID)
 	if err != nil {
 		fail(c, notFound("device not found"))
 		return
 	}
-	if device.Status == "bound" {
-		fail(c, conflict("device already bound"))
-		return
-	}
 
 	familyID := h.familyFromCtx(c)
+	// 同一家庭重新扫码 = 自愈换发令牌；别的家庭扫码 = 抢绑，直接拒绝。
+	if device.Status == "bound" && device.FamilyID != nil && *device.FamilyID != familyID {
+		fail(c, conflict("device already bound to another family; unbind it first"))
+		return
+	}
 	children, err := h.st.ListChildren(familyID)
 	if err != nil {
 		fail(c, err)
 		return
 	}
 	if len(children) == 0 {
+		h.st.BumpPairingAttempts(pairing.ID)
 		fail(c, conflict("family has no child profile"))
 		return
 	}
@@ -153,6 +167,7 @@ func (h *Handler) pairDevice(c *gin.Context) {
 	}
 	child, err := h.st.Child(familyID, childID)
 	if err != nil {
+		h.st.BumpPairingAttempts(pairing.ID)
 		fail(c, notFound("child not found in this family"))
 		return
 	}
@@ -182,10 +197,12 @@ func (h *Handler) pairDevice(c *gin.Context) {
 	ok(c, gin.H{
 		"device":         bound,
 		"child":          child,
-		"config":         h.configView(cfg),
+		"config":         h.configView(cfg, h.planForFamily(familyID)),
 		"config_version": cfg.Version,
 	})
 }
+
+const maxPairingAttempts = 5
 
 type pairingStatusReq struct {
 	ClientID     string `json:"client_id"`
@@ -193,6 +210,7 @@ type pairingStatusReq struct {
 }
 
 // pairingStatus 让未登录的 TV 轮询绑定结果，并一次性领取设备令牌。
+// client_id 必填：二维码里的 pairing_token 不足以领取长期令牌，防止第三方抢领。
 func (h *Handler) pairingStatus(c *gin.Context) {
 	var req pairingStatusReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -201,6 +219,10 @@ func (h *Handler) pairingStatus(c *gin.Context) {
 	}
 	if req.PairingToken == "" {
 		fail(c, badRequest("pairing_token required"))
+		return
+	}
+	if strings.TrimSpace(req.ClientID) == "" {
+		fail(c, badRequest("client_id required"))
 		return
 	}
 
@@ -214,7 +236,7 @@ func (h *Handler) pairingStatus(c *gin.Context) {
 		fail(c, notFound("device not found"))
 		return
 	}
-	if req.ClientID != "" && device.ClientID != req.ClientID {
+	if device.ClientID != req.ClientID {
 		fail(c, forbidden("client_id does not match pairing session"))
 		return
 	}
@@ -223,8 +245,11 @@ func (h *Handler) pairingStatus(c *gin.Context) {
 	if pairing.BoundAt != nil || pairing.UsedAt != nil {
 		resp["status"] = "bound"
 		resp["device_id"] = device.ID
-		if token, err := h.st.ConsumeIssuedToken(pairing.ID); err == nil {
-			resp["device_token"] = token
+		// 过期票据不再补发长期令牌，避免明文 token 长期留在库里被领取。
+		if pairing.ExpiresAt > store.TS(store.Now()) {
+			if token, err := h.st.ConsumeIssuedToken(pairing.ID); err == nil {
+				resp["device_token"] = token
+			}
 		}
 		if cfg, err := h.st.Config(device.ID); err == nil {
 			resp["config_version"] = cfg.Version
@@ -238,8 +263,13 @@ func (h *Handler) pairingStatus(c *gin.Context) {
 	ok(c, resp)
 }
 
-// configView 给设备/家长返回配置时附加权益占位（§19 订阅），避免后续改协议。
-func (h *Handler) configView(cfg *store.Config) gin.H {
+// configView 给设备/家长返回配置；plan 由调用方按家庭真实档位传入。
+func (h *Handler) configView(cfg *store.Config, plan ...string) gin.H {
+	p := "free"
+	if len(plan) > 0 && plan[0] != "" {
+		p = plan[0]
+	}
+	paid := p == "monthly" || p == "yearly"
 	return gin.H{
 		"unlock_minutes":      cfg.UnlockMinutes,
 		"daily_limit_minutes": cfg.DailyLimitMinutes,
@@ -251,17 +281,37 @@ func (h *Handler) configView(cfg *store.Config) gin.H {
 		"required_correct":    cfg.RequiredCorrect,
 		"wrong_reduction":     cfg.WrongReduction,
 		"mastery_threshold":   cfg.MasteryThreshold,
+		"difficulty":          cfg.Difficulty,
 		"offline_rules":       cfg.OfflineRules,
 		"penalty":             cfg.Penalty,
 		"version":             cfg.Version,
 		"updated_at":          cfg.UpdatedAt,
 		"entitlements": gin.H{
-			"plan": "free",
+			"plan": p,
 			"features": gin.H{
-				"remote_capture":   false,
-				"full_report":      true,
-				"custom_questions": false,
+				"remote_capture":   paid,
+				"full_report":      paid,
+				"custom_questions": paid,
 			},
 		},
 	}
+}
+
+func (h *Handler) planForDevice(deviceID string) string {
+	var plan sql.NullString
+	err := h.st.DB.QueryRow(`SELECT fs.plan FROM devices d
+		LEFT JOIN family_settings fs ON fs.family_id = d.family_id WHERE d.id = ?`, deviceID).Scan(&plan)
+	if err != nil || !plan.Valid || plan.String == "" {
+		return "free"
+	}
+	return plan.String
+}
+
+func (h *Handler) planForFamily(familyID string) string {
+	var plan sql.NullString
+	err := h.st.DB.QueryRow(`SELECT plan FROM family_settings WHERE family_id = ?`, familyID).Scan(&plan)
+	if err != nil || !plan.Valid || plan.String == "" {
+		return "free"
+	}
+	return plan.String
 }

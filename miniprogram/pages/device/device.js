@@ -76,8 +76,13 @@ Page({
           id: item.id,
           label: fmt.commandLabel(item.type),
           time_text: fmt.relativeTime(item.created_at),
-          status_label: item.status === 'acked' ? '已执行' : item.status === 'delivered' ? '已送达' : item.status === 'pending' ? '待送达' : '已过期',
-          tone: item.status === 'acked' ? 'ok' : item.status === 'pending' ? 'warn' : 'muted',
+          status_label: item.status === 'acked' ? '已执行'
+            : item.status === 'failed' ? (item.failure_text || '设备不支持或执行失败')
+              : item.status === 'delivered' ? '已送达'
+                : item.status === 'pending' ? '待送达' : '已过期',
+          tone: item.status === 'acked' ? 'ok'
+            : item.status === 'failed' ? 'danger'
+              : item.status === 'pending' ? 'warn' : 'muted',
         })),
       });
     } catch (error) {

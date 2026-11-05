@@ -82,18 +82,25 @@ func (h *Handler) quizNext(c *gin.Context) {
 	}
 
 	view := gin.H{
-		"id":            question.ID,
-		"subject":       question.Subject,
-		"grade":         question.Grade,
-		"type":          question.Type,
-		"stem":          question.Stem,
-		"options":       question.Options,
-		"correct_index": question.CorrectIndex,
-		"source":        question.Source,
-		"served_at":     store.TS(store.Now()),
+		"id":        question.ID,
+		"subject":   question.Subject,
+		"grade":     question.Grade,
+		"type":      question.Type,
+		"stem":      question.Stem,
+		"options":   question.Options,
+		"source":    question.Source,
+		"served_at": store.TS(store.Now()),
 	}
-	if cfg.ShowExplanation && question.Explanation != "" {
-		view["explanation"] = question.Explanation
+	// 默认把判分留在服务端：TV 提交答案后调 /device/attempts/check，
+	// 客户端在作答前拿不到正确下标，抓包也无法预知答案。
+	// KIDSLOCK_EXPOSE_ANSWER=true 只用于兼容旧版 TV 的本地判分。
+	if h.cfg.ExposeAnswer {
+		view["correct_index"] = question.CorrectIndex
+		if cfg.ShowExplanation && question.Explanation != "" {
+			view["explanation"] = question.Explanation
+		}
+	} else {
+		view["server_graded"] = true
 	}
 	if question.Difficulty != "" {
 		view["difficulty"] = question.Difficulty
@@ -139,19 +146,22 @@ func (h *Handler) submitAttempt(device *store.Device, in attemptInput) (*attempt
 	if *in.AnswerIndex < 0 || *in.AnswerIndex >= len(question.Options) {
 		return nil, badRequest("answer_index out of range")
 	}
-
-	source := in.QuestionSource
-	if source == "" {
-		source = question.Source
+	if in.DurationMs < 0 || in.DurationMs > 3600000 {
+		return nil, badRequest("duration_ms out of range")
 	}
+
+	// 题目来源一律以库里为准：客户端伪造 source 会让错题本 JOIN 不上，
+	// 直接破坏 24h/48h 回流。
+	source := question.Source
 	answered := store.Now()
 	if in.AnsweredAt != "" {
 		if t, err := store.ParseTS(in.AnsweredAt); err == nil {
 			answered = t
 		}
 	}
-	if answered.After(store.Now().Add(time.Minute)) {
-		answered = store.Now()
+	now := store.Now()
+	if answered.After(now.Add(time.Minute)) || answered.Before(now.Add(-24*time.Hour)) {
+		answered = now
 	}
 	clientAttemptID := strings.TrimSpace(in.ClientAttemptID)
 	if clientAttemptID == "" {
@@ -160,11 +170,12 @@ func (h *Handler) submitAttempt(device *store.Device, in attemptInput) (*attempt
 
 	correctIndex := question.CorrectIndex
 	if in.ServeID != "" {
-		if serve, err := h.st.Serve(in.ServeID); err == nil &&
-			serve.DeviceID == device.ID && serve.ChildID == child.ID && serve.QuestionID == question.ID {
-			correctIndex = serve.CorrectIndex
-			h.st.ConsumeServe(serve.ID)
+		serve, err := h.st.Serve(in.ServeID)
+		if err != nil || serve.DeviceID != device.ID || serve.ChildID != child.ID || serve.QuestionID != question.ID {
+			return nil, badRequest("invalid serve_id")
 		}
+		correctIndex = serve.CorrectIndex
+		h.st.ConsumeServe(serve.ID)
 	}
 
 	cfg, err := h.st.Config(device.ID)
@@ -217,6 +228,52 @@ func (h *Handler) submitAttemptREST(c *gin.Context) {
 	ok(c, result)
 }
 
+// checkAttempt 是在线题的同步判分入口。只有持有本次 serve_id 的设备能调用，
+// 且判分结果只在作答之后返回，避免把答案变成"题目下发即可读"的明文。
+func (h *Handler) checkAttempt(c *gin.Context) {
+	device, err := h.deviceFromCtx(c)
+	if err != nil {
+		fail(c, unauthorized("device not found"))
+		return
+	}
+	var in attemptInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		fail(c, badRequest("invalid json body"))
+		return
+	}
+	if in.ServeID == "" {
+		fail(c, badRequest("serve_id required for server grading"))
+		return
+	}
+	serve, err := h.st.Serve(in.ServeID)
+	if err != nil || serve.DeviceID != device.ID || serve.QuestionID != in.QuestionID {
+		fail(c, badRequest("invalid serve_id"))
+		return
+	}
+	correctIndex := serve.CorrectIndex
+	question, err := h.st.QuestionByID(in.QuestionID)
+	if err != nil {
+		fail(c, notFound("question not found"))
+		return
+	}
+	result, err := h.submitAttempt(device, in)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	out := gin.H{
+		"attempt_id":    result.AttemptID,
+		"is_correct":    result.IsCorrect,
+		"duplicate":     result.Duplicate,
+		"correct_index": correctIndex,
+		"server_time":   result.ServerTime,
+	}
+	if question.Explanation != "" {
+		out["explanation"] = question.Explanation
+	}
+	ok(c, out)
+}
+
 type batchAttemptsReq struct {
 	Attempts []attemptInput `json:"attempts"`
 }
@@ -251,7 +308,12 @@ func (h *Handler) submitAttemptBatch(c *gin.Context) {
 			if errors.As(err, &ae) {
 				msg = ae.Msg
 			}
-			errorsOut = append(errorsOut, gin.H{"client_attempt_id": in.ClientAttemptID, "message": msg})
+			// 只有确定性校验错误才出队；存储类临时错误保留在队列里重试。
+			errorsOut = append(errorsOut, gin.H{
+				"client_attempt_id": in.ClientAttemptID,
+				"message":           msg,
+				"retryable":         ae == nil,
+			})
 			continue
 		}
 		results = append(results, *r)
@@ -277,11 +339,19 @@ func (h *Handler) reportState(device *store.Device, in stateInput) error {
 	if !allowedPhases[in.Phase] {
 		return badRequest("invalid phase")
 	}
+	if in.RemainingSeconds < 0 || in.RemainingSeconds > 24*3600 ||
+		in.DailyUsedSeconds < 0 || in.DailyUsedSeconds > 24*3600 {
+		return badRequest("state counters out of range")
+	}
+	// TV 未显式带 child_id 时按设备默认孩子补齐，否则 watch_sessions /
+	// daily_usage.unlock_count 永远不会产生（家长端今日报告缺数据）。
 	childID := in.ChildID
-	if childID != "" {
-		if _, err := h.resolveChild(device, childID); err != nil {
-			return err
+	if childID == "" {
+		if child, err := h.resolveChild(device, ""); err == nil {
+			childID = child.ID
 		}
+	} else if _, err := h.resolveChild(device, childID); err != nil {
+		return err
 	}
 	source := in.Source
 	if source == "" {
@@ -327,10 +397,11 @@ func (h *Handler) heartbeat(c *gin.Context) {
 	if cfg, err := h.st.Config(device.ID); err == nil {
 		cfgVersion = cfg.Version
 	}
+	online := h.hub.Online(device.ID)
 	ok(c, gin.H{
 		"server_time":    store.TS(store.Now()),
-		"online":         true,
+		"online":         online,
 		"config_version": cfgVersion,
-		"ws_online":      h.hub.Online(device.ID),
+		"ws_online":      online,
 	})
 }

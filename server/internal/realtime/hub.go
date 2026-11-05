@@ -116,6 +116,18 @@ func (h *Hub) Unregister(c *Client) {
 	c.Close()
 }
 
+// DisconnectDevice 主动断开指定设备的长连接并立即从在线表移除，
+// 用于家长解绑/吊销后阻止旧令牌连接继续上报状态或接收指令。
+func (h *Hub) DisconnectDevice(deviceID string) {
+	h.mu.Lock()
+	c := h.clients[deviceID]
+	delete(h.clients, deviceID)
+	h.mu.Unlock()
+	if c != nil {
+		c.Close()
+	}
+}
+
 func (h *Hub) Online(deviceID string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

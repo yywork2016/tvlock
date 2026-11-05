@@ -1,5 +1,6 @@
 const store = require('../../utils/store.js');
 const fmt = require('../../utils/format.js');
+const privacy = require('../../utils/privacy.js');
 
 Page({
   data: {
@@ -22,6 +23,11 @@ Page({
   },
 
   onShow() {
+    const app = getApp();
+    if (app && app.globalData && app.globalData.openSubscription) {
+      app.globalData.openSubscription = false;
+      this.setData({ sheet: { visible: true, type: 'subscription' }, pinInput: '' });
+    }
     this.refresh();
   },
 
@@ -106,5 +112,9 @@ Page({
 
   showUpgradeHint() {
     wx.showToast({ title: '微信虚拟支付尚未接入', icon: 'none' });
+  },
+
+  openPrivacyContract() {
+    privacy.openPrivacyContract();
   },
 });

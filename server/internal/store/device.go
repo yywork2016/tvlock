@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -243,10 +244,10 @@ func (s *Store) Config(deviceID string) (*Config, error) {
 		showExp, wrongRev, cooldown, wrongRed int
 		pinned                                sql.NullString
 	)
-	err := s.DB.QueryRow(`SELECT unlock_minutes, daily_limit_minutes, subjects_json, show_timer, show_explanation,
+	err := s.DB.QueryRow(`SELECT unlock_minutes, daily_limit_minutes, subjects_json, show_timer, difficulty, show_explanation,
 		wrong_review, cooldown, required_correct, wrong_reduction, mastery_threshold, offline_rules_json,
 		penalty_json, pinned_question_id, version, updated_at FROM device_configs WHERE device_id = ?`, deviceID).
-		Scan(&cfg.UnlockMinutes, &cfg.DailyLimitMinutes, &subjects, &cfg.ShowTimer, &showExp, &wrongRev, &cooldown,
+		Scan(&cfg.UnlockMinutes, &cfg.DailyLimitMinutes, &subjects, &cfg.ShowTimer, &cfg.Difficulty, &showExp, &wrongRev, &cooldown,
 			&cfg.RequiredCorrect, &wrongRed, &cfg.MasteryThreshold, &offline, &penalty, &pinned, &cfg.Version, &cfg.UpdatedAt)
 	if err == sql.ErrNoRows {
 		cfg = DefaultConfig()
@@ -291,13 +292,21 @@ func (s *Store) SaveConfig(deviceID string, cfg *Config) error {
 		pinned = cfg.PinnedQuestionID
 	}
 	_, err := s.DB.Exec(`UPDATE device_configs SET unlock_minutes = ?, daily_limit_minutes = ?, subjects_json = ?,
-		show_timer = ?, show_explanation = ?, wrong_review = ?, cooldown = ?, required_correct = ?,
+		show_timer = ?, difficulty = ?, show_explanation = ?, wrong_review = ?, cooldown = ?, required_correct = ?,
 		wrong_reduction = ?, mastery_threshold = ?, offline_rules_json = ?, penalty_json = ?, pinned_question_id = ?,
 		version = ?, updated_at = ? WHERE device_id = ?`,
-		cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer, boolInt(cfg.ShowExplanation),
+		cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer, cfg.Difficulty, boolInt(cfg.ShowExplanation),
 		boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect, boolInt(cfg.WrongReduction),
 		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned, cfg.Version, cfg.UpdatedAt, deviceID)
 	return err
+}
+
+// ExpireIssuedTokens 清理过期 / 长期未被领取的明文设备令牌，
+// 只保留仍在有效期且未绑定完成的票据可领取。
+func (s *Store) ExpireIssuedTokens() {
+	_, _ = s.DB.Exec(`UPDATE pairing_codes SET issued_token = NULL
+		WHERE issued_token IS NOT NULL AND (expires_at <= ? OR created_at <= ?)`,
+		TS(Now()), TS(Now().Add(-time.Hour)))
 }
 
 func (s *Store) ClearPinnedQuestion(deviceID string) {

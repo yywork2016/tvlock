@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,39 @@ func RequestID() gin.HandlerFunc {
 		c.Header("X-Request-Id", id)
 		c.Next()
 	}
+}
+
+// SafeLogger 替代 gin.Logger()：WS 的 ?token= 与 ?code= 不能直接写进访问日志，
+// 否则家长 JWT / 设备令牌会明文落到 stdout 或日志文件里。
+func SafeLogger() gin.HandlerFunc {
+	return gin.LoggerWithFormatter(func(p gin.LogFormatterParams) string {
+		return fmt.Sprintf("[GIN] %v |%3d |%13v |%15s |%-7s %s\n",
+			p.TimeStamp.Format("2006/01/02 - 15:04:05"),
+			p.StatusCode,
+			p.Latency,
+			p.ClientIP,
+			p.Method,
+			redactQuery(p.Path),
+		)
+	})
+}
+
+func redactQuery(rawPath string) string {
+	i := strings.IndexByte(rawPath, '?')
+	if i < 0 {
+		return rawPath
+	}
+	query, err := url.ParseQuery(rawPath[i+1:])
+	if err != nil {
+		return rawPath[:i] + "?<redacted>"
+	}
+	for key := range query {
+		switch strings.ToLower(key) {
+		case "token", "access_token", "code", "secret", "pairing_code":
+			query.Set(key, "REDACTED")
+		}
+	}
+	return rawPath[:i] + "?" + query.Encode()
 }
 
 func bearerToken(c *gin.Context) string {

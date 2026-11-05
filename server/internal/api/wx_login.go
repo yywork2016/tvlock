@@ -30,7 +30,11 @@ type code2SessionResp struct {
 // 小程序 request.js 会据此回退到 dev-login，保证本地开发仍可完整走通。
 func (h *Handler) wxLogin(c *gin.Context) {
 	if h.cfg.WxAppID == "" || h.cfg.WxAppSecret == "" {
-		fail(c, notFound("wx login not configured; use /v1/auth/dev-login"))
+		if h.cfg.DevLoginEnabled {
+			fail(c, notFound("wx login not configured; use /v1/auth/dev-login"))
+		} else {
+			fail(c, notFound("wx login not configured; dev-login is disabled on this server"))
+		}
 		return
 	}
 	var req wxLoginReq

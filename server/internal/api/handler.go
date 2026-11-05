@@ -20,6 +20,7 @@ type Handler struct {
 	hub            *realtime.Hub
 	quiz           *quiz.Service
 	pairingLimiter *rateLimiter
+	pairLimiter    *rateLimiter
 	adminAttempts  *loginGuard
 }
 
@@ -30,13 +31,14 @@ func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
 		hub:            hub,
 		quiz:           quiz.New(st),
 		pairingLimiter: newRateLimiter(time.Minute),
+		pairLimiter:    newRateLimiter(5 * time.Second),
 		adminAttempts:  newLoginGuard(5, 5*time.Minute),
 	}
 }
 
 func (h *Handler) Router() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), RequestID())
+	r.Use(SafeLogger(), gin.Recovery(), RequestID())
 
 	r.GET("/healthz", func(c *gin.Context) { ok(c, gin.H{"status": "ok"}) })
 	r.GET("/v1/health", func(c *gin.Context) {
@@ -65,6 +67,7 @@ func (h *Handler) Router() *gin.Engine {
 			admin.POST("/questions", h.createQuestion)
 			admin.PUT("/questions/:id", h.updateQuestion)
 			admin.DELETE("/questions/:id", h.deleteQuestion)
+			admin.PUT("/families/:id/subscription", h.adminSetPlan)
 		}
 
 		v1.POST("/devices/pairing-tokens", h.pairingTokens)
@@ -115,6 +118,7 @@ func (h *Handler) Router() *gin.Engine {
 			device.POST("/device/quiz/next", h.quizNext)
 			device.POST("/attempts", h.submitAttemptREST)
 			device.POST("/device/attempts/batch", h.submitAttemptBatch)
+			device.POST("/device/attempts/check", h.checkAttempt)
 			device.POST("/device/state", h.reportStateREST)
 			device.POST("/device/heartbeat", h.heartbeat)
 		}

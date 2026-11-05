@@ -115,6 +115,13 @@ func (s *Store) DueWrongQuestion(childID string, subjects []string, familyID str
 	return scanQuestion(row)
 }
 
+// DeferWrongReview 在题目下发后顺延下一次复习时间，避免同一道到期错题被反复取出。
+func (s *Store) DeferWrongReview(childID, questionID string, at time.Time) {
+	_, _ = s.DB.Exec(`UPDATE wrong_questions SET last_seen_at = ?, next_review_at = ?
+		WHERE child_id = ? AND question_id = ? AND status = 'pending'`,
+		TS(Now()), TS(at), childID, questionID)
+}
+
 // InsertAttempt 幂等落库，并按 R-03 更新错题本状态机。
 func (s *Store) InsertAttempt(a Attempt, masteryThreshold int) (bool, *Attempt, error) {
 	tx, err := s.DB.Begin()

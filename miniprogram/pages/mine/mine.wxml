@@ -147,8 +147,10 @@
         <view class="text gap-16">· TV 端永不显示账号密码，仅通过扫码配对获得设备令牌。</view>
         <view class="text gap-16">· 不管控 HDMI 输入、投屏、恢复出厂等电视以外的画面来源。</view>
         <view class="text gap-16">· 演示模式下数据保存在本机；连接服务器后统一由自建后端存储，可在「连接服务器」中切换与重置。</view>
+        <view class="text gap-16">· 首次使用会弹出微信官方隐私授权弹窗，可在下方随时查看《小程序用户隐私保护指引》。</view>
       </view>
-      <button class="btn btn-plain btn-block" style="margin-top:20rpx" bindtap="closeSheet">我知道了</button>
+      <button class="btn btn-plain btn-block" style="margin-top:20rpx" bindtap="openPrivacyContract">查看隐私保护指引</button>
+      <button class="btn btn-plain btn-block" style="margin-top:12rpx" bindtap="closeSheet">我知道了</button>
     </block>
   </view>
 </view>

@@ -166,8 +166,14 @@ type subscriptionReq struct {
 	Plan string `json:"plan"`
 }
 
-// putSubscription 只做权益档位记录：微信支付在小程序端接入后由此落库，不在此处收款。
+// putSubscription 不允许家长自助改档：套餐只能由微信支付回调或运营后台写入，
+// 否则任意登录用户都能把自己提成付费用户（§19）。
 func (h *Handler) putSubscription(c *gin.Context) {
+	fail(c, forbidden("套餐变更需通过微信支付或运营后台完成，暂不开放自助改档"))
+}
+
+// adminSetPlan 供运营后台在支付/试用开通后写入套餐，家长端无此能力。
+func (h *Handler) adminSetPlan(c *gin.Context) {
 	var req subscriptionReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -177,12 +183,17 @@ func (h *Handler) putSubscription(c *gin.Context) {
 		fail(c, badRequest("plan must be free/monthly/yearly"))
 		return
 	}
-	if err := h.st.SetPlan(h.familyFromCtx(c), req.Plan); err != nil {
+	familyID := strings.TrimSpace(c.Param("id"))
+	if familyID == "" {
+		fail(c, badRequest("family id required"))
+		return
+	}
+	if err := h.st.SetPlan(familyID, req.Plan); err != nil {
 		fail(c, err)
 		return
 	}
-	h.audit("parent", h.userFromCtx(c), "family.subscription", h.familyFromCtx(c), gin.H{"plan": req.Plan}, c.ClientIP())
-	ok(c, gin.H{"plan": req.Plan})
+	h.audit("admin", h.userFromCtx(c), "family.subscription", familyID, gin.H{"plan": req.Plan}, c.ClientIP())
+	ok(c, gin.H{"family_id": familyID, "plan": req.Plan})
 }
 
 // ---------------------------------------------------------------------------
@@ -220,6 +231,14 @@ func (h *Handler) listChildren(c *gin.Context) {
 }
 
 func (h *Handler) createChild(c *gin.Context) {
+	children, err := h.st.ListChildren(h.familyFromCtx(c))
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if !h.requireQuota(c, "multi_child", len(children), 1, 3) {
+		return
+	}
 	var req childReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -369,6 +388,9 @@ func (h *Handler) listCustomQuestions(c *gin.Context) {
 }
 
 func (h *Handler) createCustomQuestion(c *gin.Context) {
+	if !h.requireFeature(c, "custom_questions") {
+		return
+	}
 	var req parentQuestionReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -390,6 +412,9 @@ func (h *Handler) createCustomQuestion(c *gin.Context) {
 }
 
 func (h *Handler) updateCustomQuestion(c *gin.Context) {
+	if !h.requireFeature(c, "custom_questions") {
+		return
+	}
 	var req parentQuestionReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -421,6 +446,9 @@ func (h *Handler) deleteCustomQuestion(c *gin.Context) {
 }
 
 func (h *Handler) toggleCustomQuestion(c *gin.Context) {
+	if !h.requireFeature(c, "custom_questions") {
+		return
+	}
 	q, err := h.st.ToggleCustomQuestion(h.familyFromCtx(c), c.Param("id"))
 	if err != nil {
 		notFoundOrInternal(c, err)
@@ -454,6 +482,9 @@ type wrongActionReq struct {
 }
 
 func (h *Handler) updateWrongQuestion(c *gin.Context) {
+	if !h.requireFeature(c, "wrong_book") {
+		return
+	}
 	var req wrongActionReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, badRequest("invalid json body"))
@@ -489,6 +520,9 @@ func (h *Handler) todayReport(c *gin.Context) {
 }
 
 func (h *Handler) recentAttempts(c *gin.Context) {
+	if !h.requireFeature(c, "full_report") {
+		return
+	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	items, err := h.st.RecentAttempts(h.familyFromCtx(c), c.Query("child_id"), limit)
 	if err != nil {

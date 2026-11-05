@@ -36,6 +36,10 @@ type testServer struct {
 }
 
 func newTestServer(t *testing.T) *testServer {
+	return newTestServerWithConfig(t, nil)
+}
+
+func newTestServerWithConfig(t *testing.T, tweak func(*config.Config)) *testServer {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	st, err := store.Open(t.TempDir() + "/test.db")
@@ -46,13 +50,19 @@ func newTestServer(t *testing.T) *testServer {
 		t.Fatalf("seed: %v", err)
 	}
 	cfg := config.Config{
-		JWTSecret:      "test-secret",
+		JWTSecret:       "test-secret",
+		DevLoginEnabled: true,
+		// 这条用例覆盖的是旧版 TV 本地判分链路；新的服务端判分另在 step 9.5 验证。
+		ExposeAnswer:   true,
 		ParentTokenTTL: time.Hour,
 		AdminTokenTTL:  time.Hour,
 		PairingTTL:     5 * time.Minute,
 		CommandTTL:     10 * time.Minute,
 		AdminUser:      "admin",
 		AdminPassword:  "admin123",
+	}
+	if tweak != nil {
+		tweak(&cfg)
 	}
 	h := api.New(st, cfg, realtime.NewHub())
 	ts := &testServer{t: t, srv: httptest.NewServer(h.Router()), st: st}
@@ -263,6 +273,23 @@ func TestDeviceMinimalLoop(t *testing.T) {
 	_ = json.Unmarshal(env.Data, &next)
 	if next.Question.ID == q1 {
 		t.Fatalf("question repeated within cooldown: %s", q1)
+	}
+
+	// 9.5 服务端判分入口：答案只在作答后返回，且落一条幂等答题记录。
+	checkEnv := ts.mustCall("POST", "/v1/device/attempts/check", ts.device, gin.H{
+		"client_attempt_id": "c-check-1",
+		"question_id":       next.Question.ID,
+		"serve_id":          next.Question.ServeID,
+		"answer_index":      next.Question.CorrectIndex,
+	}, 200)
+	var checked struct {
+		IsCorrect    bool `json:"is_correct"`
+		CorrectIndex int  `json:"correct_index"`
+		Duplicate    bool `json:"duplicate"`
+	}
+	_ = json.Unmarshal(checkEnv.Data, &checked)
+	if !checked.IsCorrect || checked.Duplicate {
+		t.Fatalf("server grading failed: %s", checkEnv.Data)
 	}
 
 	// 10. 错题到期后优先回流
