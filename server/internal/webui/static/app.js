@@ -3,7 +3,7 @@
 const API_BASE = '/v1/admin';
 const TOKEN_KEY = 'kidslock.admin.token';
 const USER_KEY = 'kidslock.admin.user';
-const LAYOUT_KEY = 'kidslock.admin.layout.v2';
+const LAYOUT_KEY = 'kidslock.admin.layout.v3';
 const PAGE_SIZE = 20;
 
 const SUBJECT_LABELS = { math: '数学', pinyin: '拼音', english: '英语', poetry: '古诗' };
@@ -200,7 +200,6 @@ function updateClock() {
 function currentColumns() {
   const width = window.innerWidth;
   if (width <= 720) return 1;
-  if (width <= 1180) return 6;
   return 12;
 }
 
@@ -260,7 +259,6 @@ function ensureGrid() {
     columnOpts: {
       breakpointForWindow: true,
       breakpoints: [
-        { w: 1180, c: 6, layout: 'moveScale' },
         { w: 720, c: 1, layout: 'list' }
       ]
     }
