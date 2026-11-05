@@ -30,6 +30,9 @@ for (const page of fs.readdirSync(pagesDir)) {
   const dataStart = code.indexOf('data: {');
   const dataBlock = dataStart >= 0 ? code.slice(dataStart, code.indexOf('\n  },', dataStart)) : '';
   const declared = new Set(['index', 'item', 'true', 'false', 'null']);
+  // wx:for-item / wx:for-index 会引入局部变量（如 feature），不是页面 data，别误报。
+  const localRe = /wx:for-(?:item|index)="([A-Za-z_][A-Za-z0-9_]*)"/g;
+  while ((match = localRe.exec(tpl)) !== null) declared.add(match[1]);
   const keyRe = /^\s{4}([A-Za-z_][A-Za-z0-9_]*):/gm;
   let key;
   while ((key = keyRe.exec(dataBlock)) !== null) declared.add(key[1]);

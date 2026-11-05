@@ -225,29 +225,8 @@ func (h *Handler) verifyPIN(c *gin.Context) {
 	}
 }
 
-var subscriptionPlans = []gin.H{
-	{"key": "monthly", "name": "月付", "price": "¥9.9 / 月"},
-	{"key": "yearly", "name": "年付", "price": "¥99 / 年", "note": "约 ¥8.25 / 月"},
-}
-
-func (h *Handler) getSubscription(c *gin.Context) {
-	settings, err := h.st.FamilySettings(h.familyFromCtx(c))
-	if err != nil {
-		fail(c, err)
-		return
-	}
-	paid := settings.Plan != "free" && settings.Plan != ""
-	ok(c, gin.H{
-		"plan": settings.Plan,
-		"features": gin.H{
-			"custom_questions": paid,
-			"wrong_book":       paid,
-			"full_report":      paid,
-			"remote_capture":   paid,
-		},
-		"plans": subscriptionPlans,
-	})
-}
+// getSubscription 已迁移到 subscription.go：状态机要同时看计划与到期时间，
+// 旧实现只读 plan 字段，会把过期用户一直当成付费用户。
 
 type subscriptionReq struct {
 	Plan string `json:"plan"`

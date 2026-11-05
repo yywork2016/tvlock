@@ -603,3 +603,34 @@ func (s *Store) DeleteAccount(userID string) error {
 	}
 	return tx.Commit()
 }
+
+// SetWxSessionKey 保存 code2Session 返回的 session_key。
+// 虚拟支付的用户态签名（signature）必须用它计算，且每次 wx.login 都会刷新，
+// 所以登录一次就要覆盖一次；不存就完全无法下单。
+func (s *Store) SetWxSessionKey(userID, key string) error {
+	_, err := s.DB.Exec(`UPDATE users SET wx_session_key = ? WHERE id = ?`, key, userID)
+	return err
+}
+
+// WxSessionKey 读取当前用户的 session_key；未登录过微信时返回空串。
+func (s *Store) WxSessionKey(userID string) (string, error) {
+	var key string
+	err := s.DB.QueryRow(`SELECT wx_session_key FROM users WHERE id = ?`, userID).Scan(&key)
+	if err == sql.ErrNoRows {
+		return "", ErrNotFound
+	}
+	return key, err
+}
+
+// UserOpenID 返回用户绑定的微信 openid；dev-login 用户为空。
+func (s *Store) UserOpenID(userID string) (string, error) {
+	var openid sql.NullString
+	err := s.DB.QueryRow(`SELECT wx_openid FROM users WHERE id = ?`, userID).Scan(&openid)
+	if err == sql.ErrNoRows {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return openid.String, nil
+}

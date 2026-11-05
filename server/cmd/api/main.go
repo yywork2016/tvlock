@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
@@ -50,6 +51,23 @@ func main() {
 		}
 	}()
 
+	// 支付兜底：发货推送可能丢失（用户杀进程、网络抖动、回调超时），
+	// 定时把「已付款但未发货」的订单查回来；顺手关掉超时未支付的单，避免 pending 堆积。
+	if cfg.PayReady() {
+		go func() {
+			ticker := time.NewTicker(5 * time.Minute)
+			defer ticker.Stop()
+			for range ticker.C {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				handler.SweepPendingOrders(ctx, 2*time.Minute)
+				cancel()
+				if n, err := st.CloseStaleOrders(store.Now().Add(-30 * time.Minute)); err == nil && n > 0 {
+					log.Printf("closed %d stale unpaid orders", n)
+				}
+			}
+		}()
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           handler.Router(),
@@ -66,6 +84,11 @@ func main() {
 	}
 	if cfg.ExposeAnswer {
 		log.Printf("WARNING: KIDSLOCK_EXPOSE_ANSWER=true sends correct answers to the TV in plaintext; local compatibility only")
+	}
+	if !cfg.PayReady() {
+		log.Printf("NOTICE: WeChat virtual pay is not configured; /v1/subscriptions/create returns 501 until KIDSLOCK_PAY_* are set")
+	} else if cfg.PayEnv == 1 {
+		log.Printf("WARNING: WeChat pay runs in SANDBOX (env=1); no real money moves")
 	}
 	if !cfg.EnforceEntitlements {
 		log.Printf("NOTICE: M2 free pilot mode - Pro feature gates are disabled; set KIDSLOCK_ENTITLEMENTS_ENFORCE=true after WeChat pay is wired")

@@ -37,6 +37,24 @@ async function main() {
   assert.ok(page1.items.length <= 2);
   assert.strictEqual(typeof page1.has_more, 'boolean');
 
+  // 订阅与订单：本地预览必须给出「有套餐但没有支付通道」的明确状态，
+  // 而不是让页面显示一个点了没反应的按钮。
+  const subscription = await store.getSubscription();
+  assert.strictEqual(subscription.pay_enabled, false, 'demo must not pretend pay is ready');
+  assert.strictEqual(subscription.plans.length, 2, 'two plans expected');
+  assert.ok(subscription.plans[0].price_label, 'price label missing');
+  const plans = await store.listPlans();
+  assert.strictEqual(plans.plans.length, 2);
+  let payRejected = false;
+  try {
+    await store.createOrder('monthly');
+  } catch (error) {
+    payRejected = /未接入/.test(error.message);
+  }
+  assert.ok(payRejected, 'demo createOrder must reject with a clear reason');
+  const orders = await store.listOrders();
+  assert.ok(Array.isArray(orders));
+
   const builtin = await store.listQuestions({ source: 'builtin', page: 1, page_size: 1 });
   assert.strictEqual(builtin.items.length <= 1, true);
   assert.ok(builtin.total > 0, 'builtin pool should not be empty');

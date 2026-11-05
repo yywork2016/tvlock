@@ -98,13 +98,34 @@ function defaultState() {
       { id: 'cmd_3', device_id: 'd_1', type: 'lock', payload: {}, status: 'acked', created_at: isoAt(-5400), acked_at: isoAt(-5396) },
     ],
     pin: '',
+    // 与服务端 /v1/subscriptions/current 保持同一形状，页面不需要分叉处理。
     subscription: {
       plan: 'free',
+      status: 'free',
+      active: false,
+      started_at: '',
+      expires_at: '',
+      days_left: 0,
+      auto_renew: false,
       features: { custom_questions: false, wrong_book: false, full_report: false, remote_capture: false },
       plans: [
-        { key: 'monthly', name: '月付', price: '¥9.9 / 月' },
-        { key: 'yearly', name: '年付', price: '¥99 / 年', note: '约 ¥8.25 / 月' },
+        {
+          key: 'monthly', name: '月卡', price_cents: 990, price_label: '¥9.9',
+          duration_days: 30, per_day_label: '约 0.3 元/天', badge: '先试一个月',
+          features: ['自定义题目不限量', '错题本与讲解', '完整学习报告', '远程查看屏幕'],
+          available: true,
+        },
+        {
+          key: 'yearly', name: '年卡', price_cents: 9900, price_label: '¥99',
+          duration_days: 365, per_day_label: '约 8.3 元/月', badge: '最划算',
+          features: ['月卡全部功能', '折合每月更便宜', '到期不自动扣费'],
+          available: true,
+        },
       ],
+      // 本地预览没有支付通道：页面据此显示「开通中」而不是给出假的支付按钮。
+      pay_enabled: false,
+      pending_order: null,
+      orders: [],
     },
   };
 }
@@ -613,6 +634,28 @@ function getSubscription() {
   return delay(Object.assign({}, load().subscription));
 }
 
+function listPlans() {
+  const data = load();
+  return delay({ plans: data.subscription.plans, pay_enabled: false, channel: 'wechat_virtual' });
+}
+
+// 演示环境不模拟支付：给出明确原因，避免开发者误以为流程已通。
+function createOrder() {
+  return Promise.reject(new Error('本地预览未接入微信支付，请连接正式服务器后开通'));
+}
+
+function queryOrder() {
+  return Promise.reject(new Error('本地预览未接入微信支付'));
+}
+
+function listOrders() {
+  return delay([]);
+}
+
+function cancelSubscription() {
+  return delay({ canceled: false, auto_renew: false, message: '当前为一次性购买，到期后不会自动扣费。' });
+}
+
 function resetDemo() {
   state = defaultState();
   persist();
@@ -648,5 +691,10 @@ module.exports = {
   verifyPin,
   deleteAccount,
   getSubscription,
+  listPlans,
+  createOrder,
+  queryOrder,
+  listOrders,
+  cancelSubscription,
   resetDemo,
 };

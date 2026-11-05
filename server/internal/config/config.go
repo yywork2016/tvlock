@@ -33,6 +33,43 @@ type Config struct {
 	// EnforceEntitlements 控制 §19 的 Pro 功能服务端门禁。
 	// 方案明确 M2 为「免费家庭试点」，因此默认关闭；接入微信虚拟支付后置为 true 即全量生效。
 	EnforceEntitlements bool
+
+	// 微信小程序虚拟支付（§19）。全部留空时支付通道视为未开通：
+	// 接口返回明确错误，绝不静默降级成「假装付款成功」。
+	PayOfferID string
+	// PayAppKey 是虚拟支付「现网 AppKey」，PaySandboxKey 是沙箱 AppKey。
+	// paySig 必须与 env 匹配，沙箱环境配现网 key 是最高频的签名失败原因。
+	PayAppKey     string
+	PaySandboxKey string
+	// PayEnv 0=现网 1=沙箱，直接透传给微信。
+	PayEnv int
+	// 道具 ID 与售价（分）必须与虚拟支付后台「道具管理」完全一致，
+	// 金额不符时发货推送会被拒绝。
+	PayProductMonthly string
+	PayProductYearly  string
+	PayPriceMonthly   int
+	PayPriceYearly    int
+	// 消息推送（发货通知）安全模式所需：Token 参与签名，EncodingAESKey 参与解密。
+	PayNotifyToken    string
+	PayEncodingAESKey string
+	// PayBaseURL 默认走微信官方域名，留出覆盖口子便于本地 mock 与故障切换。
+	PayBaseURL string
+}
+
+// PayReady 判断虚拟支付是否已具备可用配置：缺任何一项都不开放下单。
+func (c Config) PayReady() bool {
+	return c.WxAppID != "" && c.WxAppSecret != "" &&
+		c.PayOfferID != "" && c.PayAppKey != "" &&
+		c.PayProductMonthly != "" && c.PayProductYearly != "" &&
+		c.PayNotifyToken != "" && c.PayEncodingAESKey != ""
+}
+
+// PayKey 返回当前 env 对应的 AppKey。
+func (c Config) PayKey() string {
+	if c.PayEnv == 1 && c.PaySandboxKey != "" {
+		return c.PaySandboxKey
+	}
+	return c.PayAppKey
 }
 
 func Load() Config {
@@ -59,6 +96,18 @@ func Load() Config {
 		DevLoginEnabled:     envBool("KIDSLOCK_DEV_LOGIN", false),
 		ExposeAnswer:        envBool("KIDSLOCK_EXPOSE_ANSWER", false),
 		EnforceEntitlements: envBool("KIDSLOCK_ENTITLEMENTS_ENFORCE", false),
+
+		PayOfferID:        env("KIDSLOCK_PAY_OFFER_ID", ""),
+		PayAppKey:         env("KIDSLOCK_PAY_APPKEY", ""),
+		PaySandboxKey:     env("KIDSLOCK_PAY_SANDBOX_APPKEY", ""),
+		PayEnv:            envIntAllowZero("KIDSLOCK_PAY_ENV", 0),
+		PayProductMonthly: env("KIDSLOCK_PAY_PRODUCT_MONTHLY", ""),
+		PayProductYearly:  env("KIDSLOCK_PAY_PRODUCT_YEARLY", ""),
+		PayPriceMonthly:   envInt("KIDSLOCK_PAY_PRICE_MONTHLY", 990),
+		PayPriceYearly:    envInt("KIDSLOCK_PAY_PRICE_YEARLY", 9900),
+		PayNotifyToken:    env("KIDSLOCK_PAY_NOTIFY_TOKEN", ""),
+		PayEncodingAESKey: env("KIDSLOCK_PAY_AEK", ""),
+		PayBaseURL:        env("KIDSLOCK_PAY_BASEURL", ""),
 	}
 }
 
@@ -96,6 +145,19 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envIntAllowZero 与 envInt 的区别：0 是合法值（支付 env=0 表示现网）。
+func envIntAllowZero(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
 }
 
 func envInt(key string, fallback int) int {

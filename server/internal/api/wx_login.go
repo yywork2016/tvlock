@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -48,7 +49,7 @@ func (h *Handler) wxLogin(c *gin.Context) {
 		return
 	}
 
-	openid, err := h.code2Session(code)
+	openid, sessionKey, err := h.code2Session(code)
 	if err != nil {
 		fail(c, badRequest(err.Error()))
 		return
@@ -61,6 +62,13 @@ func (h *Handler) wxLogin(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	// 虚拟支付的用户态签名（signature）要用 session_key 算，每次登录都会刷新，
+	// 这里必须覆盖保存；保存失败不阻断登录，只是用户暂时无法下单。
+	if sessionKey != "" {
+		if err := h.st.SetWxSessionKey(user.ID, sessionKey); err != nil {
+			log.Printf("save session key for %s: %v", user.ID, err)
+		}
 	}
 	token, expiresIn, err := h.issueParentToken(user.ID)
 	if err != nil {
@@ -81,7 +89,7 @@ func (h *Handler) wxLogin(c *gin.Context) {
 	})
 }
 
-func (h *Handler) code2Session(code string) (string, error) {
+func (h *Handler) code2Session(code string) (string, string, error) {
 	endpoint := "https://api.weixin.qq.com/sns/jscode2session?" + url.Values{
 		"appid":      {h.cfg.WxAppID},
 		"secret":     {h.cfg.WxAppSecret},
@@ -92,23 +100,23 @@ func (h *Handler) code2Session(code string) (string, error) {
 	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Get(endpoint)
 	if err != nil {
-		return "", fmt.Errorf("微信登录服务不可达，请稍后重试")
+		return "", "", fmt.Errorf("微信登录服务不可达，请稍后重试")
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
-		return "", fmt.Errorf("微信登录响应读取失败")
+		return "", "", fmt.Errorf("微信登录响应读取失败")
 	}
 	var out code2SessionResp
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("微信登录响应解析失败")
+		return "", "", fmt.Errorf("微信登录响应解析失败")
 	}
 	if out.ErrCode != 0 || out.OpenID == "" {
 		msg := out.ErrMsg
 		if msg == "" {
 			msg = "code2session 未返回 openid"
 		}
-		return "", fmt.Errorf("微信登录失败：%s", msg)
+		return "", "", fmt.Errorf("微信登录失败：%s", msg)
 	}
-	return out.OpenID, nil
+	return out.OpenID, out.SessionKey, nil
 }

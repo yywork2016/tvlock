@@ -213,15 +213,63 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at  TEXT NOT NULL
 );
 
--- 家长端设置：PIN 摘要与订阅套餐按家庭隔离，M2 不接支付，套餐由运营侧写入。
+-- 家长端设置：PIN 摘要与订阅套餐按家庭隔离。
+-- plan_expires_at 为空表示「无到期时间」（免费版，或运营手工长期开通）。
+-- 到期判断一律按 RFC3339 比较，不用布尔字段，避免过期后还要跑定时任务改状态。
 CREATE TABLE IF NOT EXISTS family_settings (
     family_id   TEXT PRIMARY KEY,
     pin_hash    TEXT NOT NULL DEFAULT '',
     plan        TEXT NOT NULL DEFAULT 'free',
     pin_fail_count   INTEGER NOT NULL DEFAULT 0,
     pin_locked_until TEXT NOT NULL DEFAULT '',
+    plan_started_at  TEXT NOT NULL DEFAULT '',
+    plan_expires_at  TEXT NOT NULL DEFAULT '',
+    plan_source      TEXT NOT NULL DEFAULT '',
     updated_at  TEXT NOT NULL
 );
+
+-- 支付订单（方案 §19）。状态机：
+--   pending → delivered（发货成功，权益已生效）
+--   pending → closed（用户取消/超时关闭）    pending/delivered → failed
+--   delivered → refunded（微信退款完成）
+-- wx_order_id 是微信侧支付单号，发货推送重放时用它做幂等；
+-- out_trade_no 是我们自己的业务单号，下单时生成、对客户端可见。
+CREATE TABLE IF NOT EXISTS orders (
+    id               TEXT PRIMARY KEY,
+    family_id        TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    openid           TEXT NOT NULL DEFAULT '',
+    out_trade_no     TEXT NOT NULL,
+    plan             TEXT NOT NULL,
+    product_id       TEXT NOT NULL,
+    amount_cents     INTEGER NOT NULL,
+    currency         TEXT NOT NULL DEFAULT 'CNY',
+    quantity         INTEGER NOT NULL DEFAULT 1,
+    status           TEXT NOT NULL DEFAULT 'pending',
+    channel          TEXT NOT NULL DEFAULT 'wechat_virtual',
+    env              INTEGER NOT NULL DEFAULT 0,
+    wx_order_id      TEXT NOT NULL DEFAULT '',
+    transaction_id   TEXT NOT NULL DEFAULT '',
+    paid_at          TEXT NOT NULL DEFAULT '',
+    delivered_at     TEXT NOT NULL DEFAULT '',
+    refunded_at      TEXT NOT NULL DEFAULT '',
+    refund_fee_cents INTEGER NOT NULL DEFAULT 0,
+    period_start     TEXT NOT NULL DEFAULT '',
+    period_end       TEXT NOT NULL DEFAULT '',
+    fail_reason      TEXT NOT NULL DEFAULT '',
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_out_trade_no ON orders(out_trade_no);
+
+-- 微信侧单号全局唯一：同一笔支付被重复推送时只能命中同一条订单。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_wx_order
+    ON orders(wx_order_id)
+    WHERE wx_order_id <> '';
+
+CREATE INDEX IF NOT EXISTS idx_orders_family ON orders(family_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_attempts_time ON attempts(answered_at);
 CREATE INDEX IF NOT EXISTS idx_wrong_child ON wrong_questions(child_id, status);

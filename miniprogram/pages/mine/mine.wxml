@@ -82,7 +82,7 @@
       <view class="list-item" bindtap="openSheet" data-type="subscription">
         <view class="grow">
           <view class="text strong">订阅与权益</view>
-          <view class="small">当前 {{planText}} · 自定义题 / 完整题库 / 报告</view>
+          <view class="small">当前 {{planText}} · 自定义题 / 错题本 / 完整报告</view>
         </view>
         <text class="list-arrow">›</text>
       </view>
@@ -140,24 +140,31 @@
 
     <block wx:elif="{{sheet.type == 'subscription'}}">
       <view class="sheet-title">订阅与权益</view>
-      <view class="sheet-desc">当前 {{planText}}。正式版按方案 §19 通过微信小程序虚拟支付开通，当前工程尚未接入支付。</view>
-      <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
-        <view class="kv"><text class="kv-key">家庭数量</text><text class="kv-value">免费 1 / Pro 1</text></view>
-        <view class="kv"><text class="kv-key">孩子档案</text><text class="kv-value">免费 1 / Pro 3</text></view>
-        <view class="kv"><text class="kv-key">绑定电视</text><text class="kv-value">免费 1 / Pro 2</text></view>
-        <view class="kv"><text class="kv-key">自定义题 / 错题本 / 报告</text><text class="kv-value">Pro</text></view>
-        <view class="kv"><text class="kv-key">TV 端防绕过</text><text class="kv-value">全量开放，不设付费墙</text></view>
-      </view>
-      <view class="row" style="margin-top:20rpx">
-        <view class="grow" wx:for="{{subscription.plans}}" wx:key="key">
-          <view class="card card--tight" style="box-shadow:none;background:#f0f5ff;margin-right:12rpx">
-            <view class="text strong">{{item.name}}</view>
-            <view class="title">{{item.price}}</view>
-            <view wx:if="{{item.note}}" class="small">{{item.note}}</view>
+      <view class="sheet-desc">{{subscription.status_text}}。开通后解锁自定义题目、错题本与完整报告；一次性购买，到期不自动扣费。</view>
+
+      <view class="card card--tight" wx:for="{{subscription.plans}}" wx:key="key" style="box-shadow:none;background:#f6f9ff;margin-bottom:16rpx">
+        <view class="row row--between">
+          <view class="grow">
+            <view class="text strong">{{item.name}}<text wx:if="{{item.badge}}" class="small"> · {{item.badge}}</text></view>
+            <view class="small">{{item.duration_days}} 天 · {{item.per_day_label}}</view>
           </view>
+          <view class="title">{{item.price_label}}</view>
+        </view>
+        <view wx:for="{{item.features}}" wx:for-item="feature" wx:key="*this" class="small">· {{feature}}</view>
+        <button class="btn btn-primary btn-block" style="margin-top:12rpx" bindtap="payNow" data-plan="{{item.key}}" disabled="{{item.disabled || paying}}">{{paying === item.key ? '处理中…' : item.button_text}}</button>
+      </view>
+
+      <view wx:if="{{!subscription.pay_enabled}}" class="hint hint--warn">支付通道开通中：需在微信后台完成虚拟支付签约、创建道具并配置价格后生效，当前不会产生任何扣费。</view>
+
+      <view wx:if="{{orderList.length}}" class="card card--tight" style="box-shadow:none;background:#f6f8fc">
+        <view class="text strong" style="margin-bottom:8rpx">订单记录</view>
+        <view class="kv" wx:for="{{orderList}}" wx:key="out_trade_no">
+          <text class="kv-key">{{item.created_text}} · {{item.plan_name}} {{item.amount_label}}</text>
+          <text class="kv-value">{{item.status_label}}</text>
         </view>
       </view>
-      <button class="btn btn-primary btn-block" bindtap="showUpgradeHint">了解开通方式</button>
+
+      <view class="hint">权益以服务端收到微信支付回调为准：显示「待支付」时点订单可重新查询，超过 10 分钟未到账请联系客服。</view>
     </block>
 
     <block wx:elif="{{sheet.type == 'account'}}">

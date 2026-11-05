@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"kidslock/server/internal/config"
+	"kidslock/server/internal/pay"
 	"kidslock/server/internal/quiz"
 	"kidslock/server/internal/realtime"
 	"kidslock/server/internal/store"
@@ -22,9 +23,15 @@ type Handler struct {
 	pairingLimiter *rateLimiter
 	pairLimiter    *rateLimiter
 	adminAttempts  *loginGuard
+	// wxPay 全局复用一个客户端：access_token 有缓存，每次新建会白白多取一次。
+	wxPay *pay.Client
 }
 
 func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
+	payClient := pay.NewClient(cfg.WxAppID, cfg.WxAppSecret, cfg.PayKey(), cfg.PayEnv)
+	if cfg.PayBaseURL != "" {
+		payClient.BaseURL = cfg.PayBaseURL
+	}
 	return &Handler{
 		st:             st,
 		cfg:            cfg,
@@ -33,6 +40,7 @@ func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
 		pairingLimiter: newRateLimiter(time.Minute),
 		pairLimiter:    newRateLimiter(5 * time.Second),
 		adminAttempts:  newLoginGuard(5, 5*time.Minute),
+		wxPay:          payClient,
 	}
 }
 
@@ -73,6 +81,11 @@ func (h *Handler) Router() *gin.Engine {
 			admin.DELETE("/questions/:id", h.deleteQuestion)
 			admin.PUT("/families/:id/subscription", h.adminSetPlan)
 		}
+
+		// 订阅与支付：plans/notify 必须公开（微信服务器不带 JWT）。
+		v1.GET("/subscriptions/plans", h.listPlans)
+		v1.GET("/subscriptions/notify", h.verifySubscriptionNotifyURL)
+		v1.POST("/subscriptions/notify", h.subscriptionNotify)
 
 		v1.POST("/devices/pairing-tokens", h.pairingTokens)
 		v1.POST("/device/pairing-status", h.pairingStatus)
@@ -117,6 +130,11 @@ func (h *Handler) Router() *gin.Engine {
 			parent.GET("/reports/recent-attempts", h.recentAttempts)
 			parent.GET("/subscription", h.getSubscription)
 			parent.PUT("/subscription", h.putSubscription)
+			parent.GET("/subscriptions/current", h.currentSubscription)
+			parent.POST("/subscriptions/create", h.createSubscriptionOrder)
+			parent.GET("/subscriptions/orders", h.listSubscriptionOrders)
+			parent.GET("/subscriptions/orders/:no", h.subscriptionOrder)
+			parent.POST("/subscriptions/cancel", h.cancelSubscription)
 		}
 
 		device := v1.Group("", h.DeviceAuth())

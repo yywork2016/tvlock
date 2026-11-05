@@ -41,6 +41,11 @@ const REMOTE_METHODS = [
   'verifyPin',
   'deleteAccount',
   'getSubscription',
+  'listPlans',
+  'createOrder',
+  'queryOrder',
+  'listOrders',
+  'cancelSubscription',
 ];
 
 // 只读方法遇到 40302 时只向上抛错，不弹升级弹窗。
@@ -55,6 +60,9 @@ const SILENT_UPGRADE_METHODS = [
   'todayReport',
   'recentAttempts',
   'getSubscription',
+  'listPlans',
+  'queryOrder',
+  'listOrders',
   'getPin',
   'listCommands',
   'getCommand',
@@ -72,7 +80,7 @@ function showUpgrade(feature) {
   upgradePrompting = true;
   wx.showModal({
     title: '需要订阅版',
-    content: (feature || '该功能') + '属于订阅版权益。当前尚未接入微信虚拟支付，可在「订阅与权益」查看功能对比。',
+    content: (feature || '该功能') + '属于订阅版权益，可在「订阅与权益」里查看价格并开通。',
     confirmText: '查看权益',
     cancelText: '知道了',
     success(res) {
@@ -274,6 +282,11 @@ module.exports = {
     return result;
   },
   getSubscription: function () { return call('getSubscription'); },
+  listPlans: function () { return call('listPlans'); },
+  createOrder: function (plan) { return call('createOrder', plan); },
+  queryOrder: function (no) { return call('queryOrder', no); },
+  listOrders: function () { return call('listOrders'); },
+  cancelSubscription: function () { return call('cancelSubscription'); },
   resetDemo: async function () {
     const result = await call('resetDemo');
     session = null;

@@ -417,6 +417,31 @@ async function recentAttempts(childId, limit) {
   }));
 }
 
+// 订阅与支付：价格与可售状态全部来自服务端，客户端不参与定价。
+async function listPlans() {
+  return request({ path: '/v1/subscriptions/plans' });
+}
+
+// 下单：服务端返回 sign_data / pay_sig / signature，前端直接交给 wx.requestVirtualPayment。
+async function createOrder(plan) {
+  return request({ path: '/v1/subscriptions/create', method: 'POST', data: { plan } });
+}
+
+// 查单：支付成功后轮询它，等发货推送把权益写进库。
+async function queryOrder(outTradeNo) {
+  return request({ path: '/v1/subscriptions/orders/' + encodeURIComponent(outTradeNo) });
+}
+
+async function listOrders() {
+  const data = await request({ path: '/v1/subscriptions/orders' });
+  return data.items || [];
+}
+
+// 当前渠道是一次性购买，没有自动续费；接口如实返回语义，不假装取消成功。
+async function cancelSubscription() {
+  return request({ path: '/v1/subscriptions/cancel', method: 'POST' });
+}
+
 function getPin() {
   return request({ path: '/v1/family/pin' });
 }
@@ -470,4 +495,9 @@ module.exports = {
   verifyPin,
   deleteAccount,
   getSubscription,
+  listPlans,
+  createOrder,
+  queryOrder,
+  listOrders,
+  cancelSubscription,
 };

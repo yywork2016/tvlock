@@ -313,11 +313,16 @@ func (h *Handler) planForDevice(deviceID string) string {
 	return plan.String
 }
 
+// planForFamily 返回「当前仍然有效」的套餐。
+// 必须带上到期时间判断：只读 plan 字段会让过期用户永久保留 Pro 功能，
+// 而到期不需要任何定时任务，读的时候按 now 比一次就够了。
 func (h *Handler) planForFamily(familyID string) string {
-	var plan sql.NullString
-	err := h.st.DB.QueryRow(`SELECT plan FROM family_settings WHERE family_id = ?`, familyID).Scan(&plan)
-	if err != nil || !plan.Valid || plan.String == "" {
+	active, st, _ := h.st.ActiveSubscription(familyID, store.Now())
+	if !active || st == nil {
 		return "free"
 	}
-	return plan.String
+	if st.Plan == "" {
+		return "free"
+	}
+	return st.Plan
 }
