@@ -78,6 +78,12 @@ func (h *Handler) adminStats(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	// 支付已开通时把订单概览一起返回，总览页不必再单独请求一次。
+	orders, err := h.st.OrderOverview(store.Now())
+	if err != nil {
+		fail(c, err)
+		return
+	}
 	ok(c, gin.H{
 		"date":     st.Date,
 		"users":    st.Users,
@@ -97,6 +103,7 @@ func (h *Handler) adminStats(c *gin.Context) {
 		},
 		"wrong_pending":    st.WrongPending,
 		"pending_commands": st.PendingCommands,
+		"orders":           orders,
 		"recent_audits":    audits,
 		"server_time":      store.TS(store.Now()),
 	})

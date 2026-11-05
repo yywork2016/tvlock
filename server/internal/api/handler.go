@@ -80,6 +80,11 @@ func (h *Handler) Router() *gin.Engine {
 			admin.PUT("/questions/:id", h.updateQuestion)
 			admin.DELETE("/questions/:id", h.deleteQuestion)
 			admin.PUT("/families/:id/subscription", h.adminSetPlan)
+			// 订单：查询、主动查单补发、退款。退款不可撤销，故单独成组并强制确认单号。
+			admin.GET("/orders", h.listAdminOrders)
+			admin.GET("/orders/:no", h.getAdminOrder)
+			admin.POST("/orders/:no/sync", h.syncAdminOrder)
+			admin.POST("/orders/:no/refund", h.refundAdminOrder)
 		}
 
 		// 订阅与支付：plans/notify 必须公开（微信服务器不带 JWT）。

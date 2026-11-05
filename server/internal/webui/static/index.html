@@ -16,6 +16,7 @@
     <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H19v16H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M4 18.2c0-.9.7-1.5 1.5-1.5H19"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5M9.5 16h3"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.3 4.3"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8 20 6v6c0 4.6-3.2 7.9-8 9.2-4.8-1.3-8-4.6-8-9.2V6z"/><circle cx="12" cy="10.5" r="2.4"/><path d="M12 12.6V16"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -66,6 +67,7 @@
         <button class="nav-item" data-view="families"><svg class="ico"><use href="#i-home"/></svg><span>家庭</span></button>
         <button class="nav-item" data-view="devices"><svg class="ico"><use href="#i-monitor"/></svg><span>设备</span></button>
         <button class="nav-item" data-view="questions"><svg class="ico"><use href="#i-book"/></svg><span>题库</span></button>
+        <button class="nav-item" data-view="orders"><svg class="ico"><use href="#i-receipt"/></svg><span>订单</span></button>
         <button class="nav-item" data-view="audits"><svg class="ico"><use href="#i-list"/></svg><span>审计日志</span></button>
       </nav>
       <div class="rail-foot">
@@ -303,6 +305,43 @@
         <div class="pager" id="questionsPager"></div>
       </section>
 
+      <section class="view" id="view-orders" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="ordersSearch" placeholder="搜索单号、微信单号、openid、家庭或家长" autocomplete="off">
+          </div>
+          <select id="ordersStatus" class="select">
+            <option value="">全部状态</option>
+            <option value="pending">待支付</option>
+            <option value="delivered">已生效</option>
+            <option value="closed">已关闭</option>
+            <option value="failed">支付失败</option>
+            <option value="refunded">已退款</option>
+          </select>
+          <select id="ordersPlan" class="select">
+            <option value="">全部套餐</option>
+            <option value="monthly">连续包月（30 天）</option>
+            <option value="yearly">连续包年（365 天）</option>
+          </select>
+          <input id="ordersFrom" class="select" type="date" aria-label="开始日期">
+          <span class="range-sep">→</span>
+          <input id="ordersTo" class="select" type="date" aria-label="结束日期">
+          <button class="btn btn-primary btn-sm" data-reload="orders">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="toolbar-note" id="ordersPayNote">支付通道状态未知</span>
+        </div>
+        <div class="order-stats" id="orderStats"></div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>订单号</th><th>家庭 / 家长</th><th>套餐</th><th>金额</th><th>状态</th><th>创建时间</th><th>到期时间</th><th class="col-actions">操作</th></tr></thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+          <div class="table-state" id="ordersState" hidden></div>
+        </div>
+        <div class="pager" id="ordersPager"></div>
+      </section>
+
       <section class="view" id="view-audits" hidden>
         <div class="toolbar">
           <div class="search">
@@ -389,6 +428,55 @@
         <button type="submit" class="btn btn-primary" id="questionSaveBtn">保存题目</button>
       </div>
     </form>
+  </div>
+
+  <div class="modal" id="orderModal" hidden>
+    <div class="modal-backdrop" data-close="orderModal"></div>
+    <div class="modal-card modal-card--wide">
+      <div class="modal-head">
+        <div>
+          <p class="page-kicker">ORDERS / DETAIL</p>
+          <h2 id="orderModalTitle">订单详情</h2>
+          <p class="modal-sub mono" id="orderModalNo">—</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="orderModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body" id="orderDetail">
+        <div class="table-state"><span class="spinner"></span><span>正在加载…</span></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="orderModal">关闭</button>
+        <button type="button" class="btn btn-ghost" id="orderSyncBtn">查单补发</button>
+        <button type="button" class="btn btn-danger" id="orderRefundBtn">退款</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="refundModal" hidden>
+    <div class="modal-backdrop" data-close="refundModal"></div>
+    <div class="modal-card modal-card--sm">
+      <div class="modal-head">
+        <div>
+          <p class="page-kicker">ORDERS / REFUND</p>
+          <h2>确认退款</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close="refundModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-message" id="refundSummary">—</p>
+        <label class="field"><span>完整订单号（用于二次确认）</span>
+          <input id="refundConfirm" placeholder="粘贴订单号" autocomplete="off">
+        </label>
+        <label class="field"><span>退款原因（仅记录到审计）</span>
+          <input id="refundReason" placeholder="例如：用户误购" maxlength="60" autocomplete="off">
+        </label>
+        <p class="form-hint">退款会在微信侧立即受理，并回撤这笔订单带来的会员时长；该操作不可撤销。</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="refundModal">取消</button>
+        <button type="button" class="btn btn-danger" id="refundSubmitBtn">确认退款</button>
+      </div>
+    </div>
   </div>
 
   <div class="modal" id="confirmModal" hidden>
