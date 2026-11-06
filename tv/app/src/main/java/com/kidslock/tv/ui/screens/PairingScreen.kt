@@ -88,7 +88,7 @@ fun PairingScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(
-                    text = "锁屏小课堂 · 电视端",
+                    text = "家庭电视管控助手 · 电视端",
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                     color = KidsLockColors.text

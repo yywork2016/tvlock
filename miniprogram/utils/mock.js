@@ -44,7 +44,7 @@ function defaultState() {
   });
   return {
     user: { id: 'u_1', wx_openid: 'oxTwE_5Kd8vN2mQ9pLzB7aRc', nickname: '微信用户', status: 'active' },
-    family: { id: 'f_1', owner_id: 'u_1', name: '先答后看的家', created_at: isoAt(-864000) },
+    family: { id: 'f_1', owner_id: 'u_1', name: '我们的家', created_at: isoAt(-864000) },
     children,
     devices: [
       {

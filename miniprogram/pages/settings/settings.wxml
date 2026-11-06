@@ -3,7 +3,7 @@
   <view class="sub gap-24">产品信息、服务连接状态与隐私说明</view>
 
   <view class="card">
-    <view class="kv"><text class="kv-key">产品</text><text class="kv-value">先答后看 · 家长掌控端</text></view>
+    <view class="kv"><text class="kv-key">产品</text><text class="kv-value">家庭电视管控助手 · 家长掌控端</text></view>
     <view class="divider"></view>
     <view class="kv"><text class="kv-key">版本</text><text class="kv-value">v0.1.0</text></view>
     <view class="kv"><text class="kv-key">服务连接</text><text class="kv-value">{{connectionLabel}}</text></view>
@@ -39,5 +39,5 @@
     </view>
   </block>
 
-  <view class="hint" bindtap="onVersionTap">先答后看 · 家长掌控端 v0.1.0</view>
+  <view class="hint" bindtap="onVersionTap">家庭电视管控助手 · 家长掌控端 v0.1.0</view>
 </view>

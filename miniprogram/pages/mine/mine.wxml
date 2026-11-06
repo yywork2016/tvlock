@@ -114,7 +114,7 @@
       </view>
     </view>
 
-    <view class="small" style="text-align:center;margin-top:24rpx">先答后看 · 家长掌控端 v0.1.0</view>
+    <view class="small" style="text-align:center;margin-top:24rpx">家庭电视管控助手 · 家长掌控端 v0.1.0</view>
   </block>
 
   <view class="mask" wx:if="{{sheet.visible}}" bindtap="closeSheet"></view>
@@ -184,7 +184,7 @@
 
     <block wx:else>
       <view class="sheet-title">隐私与关于</view>
-      <view class="sheet-desc">先答后看是「锁屏小课堂」的家长掌控端，电视负责执行，手机负责配置与干预。</view>
+      <view class="sheet-desc">「家庭电视管控助手」的家长掌控端，电视负责执行，手机负责配置与干预。</view>
       <view class="card card--tight" style="box-shadow:none;background:#f6f8fc">
         <view class="text gap-16">· 儿童数据最小化：只记录昵称、年级、答题与观看时长，不采集位置、通讯录、人脸。</view>
         <view class="text gap-16">· TV 端永不显示账号密码，仅通过扫码配对获得设备令牌。</view>

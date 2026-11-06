@@ -425,7 +425,7 @@ class LockOverlayService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("锁屏小课堂")
+            .setContentTitle("家庭电视管控助手")
             .setContentText("锁屏守护运行中")
             .setContentIntent(contentIntent)
             .setOngoing(true)

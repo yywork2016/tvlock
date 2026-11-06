@@ -1,4 +1,4 @@
-// 「先答后看」家长掌控端 · 业务常量
+// 「家庭电视管控助手」家长掌控端 · 业务常量
 // 科目 key 与 server/internal/api/devices.go 的 allowedSubjects 保持一致。
 
 const SUBJECTS = [

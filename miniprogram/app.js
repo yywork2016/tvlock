@@ -3,7 +3,7 @@ const privacy = require('./utils/privacy.js');
 
 App({
   globalData: {
-    appName: '先答后看',
+    appName: '家庭电视管控助手',
     version: '0.1.0',
     privacyReady: null,
     openSubscription: false,
@@ -16,6 +16,6 @@ App({
   },
 
   onError(error) {
-    console.error('[先答后看] 未捕获异常', error);
+    console.error('[家庭电视管控助手] 未捕获异常', error);
   },
 });

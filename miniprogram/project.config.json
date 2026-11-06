@@ -1,5 +1,5 @@
 {
-  "description": "先答后看 · 家长掌控端（锁屏小课堂）",
+  "description": "家庭电视管控助手 · 家长掌控端",
   "packOptions": {
     "ignore": [
       {
@@ -18,6 +18,6 @@
   },
   "compileType": "miniprogram",
   "appid": "touristappid",
-  "projectname": "先答后看",
+  "projectname": "家庭电视管控助手",
   "miniprogramRoot": "./"
 }

@@ -1,7 +1,7 @@
 <view class="page">
   <view class="row row--between gap-24">
     <view>
-      <view class="title-xl">先答后看</view>
+      <view class="title-xl">家庭电视管控助手</view>
       <view class="sub">答一题，换 10 分钟 · 家长掌控端</view>
     </view>
     <view class="badge badge--brand" bindtap="goSettings">{{badge}}</view>

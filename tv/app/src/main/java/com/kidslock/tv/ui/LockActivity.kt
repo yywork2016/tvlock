@@ -397,7 +397,7 @@ class LockActivity : ComponentActivity() {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, LockDeviceAdmin.component(this@LockActivity))
             putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "激活后孩子无法直接卸载「锁屏小课堂」。应用不会锁屏、不会清除数据，家长可随时在系统设置中取消。"
+                "激活后孩子无法直接卸载「家庭电视管控助手」。应用不会锁屏、不会清除数据，家长可随时在系统设置中取消。"
             )
         }
         runCatching { startActivity(intent) }

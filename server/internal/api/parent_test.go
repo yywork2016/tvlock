@@ -37,8 +37,8 @@ func TestParentContentAPIs(t *testing.T) {
 
 	// 家庭信息
 	ts.mustCall("GET", "/v1/family", parent, nil, 200)
-	env := ts.mustCall("PUT", "/v1/family", parent, gin.H{"name": "先答后看的家"}, 200)
-	if !strings.Contains(string(env.Data), "先答后看的家") {
+	env := ts.mustCall("PUT", "/v1/family", parent, gin.H{"name": "我的家"}, 200)
+	if !strings.Contains(string(env.Data), "我的家") {
 		t.Fatalf("family not renamed: %s", env.Data)
 	}
 

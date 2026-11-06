@@ -53,7 +53,7 @@ async function ensurePrivacy() {
   if (result.ok) return true;
   // 平台侧未声明隐私类型时接口会直接报错，这属于配置问题，不能把用户卡死。
   if (result.errMsg.indexOf('not declared') >= 0 || result.errMsg.indexOf('banned') >= 0) {
-    console.warn('[先答后看] 隐私指引未配置', result.errMsg);
+    console.warn('[家庭电视管控助手] 隐私指引未配置', result.errMsg);
     return true;
   }
   wx.showModal({
