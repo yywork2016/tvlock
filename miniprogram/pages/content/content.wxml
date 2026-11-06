@@ -92,7 +92,7 @@
     </view>
 
     <view class="hint">{{notice}}</view>
-    <view class="hint hint--warn" style="margin-top:16rpx">自定义题、完整题库与错题本在正式版属于 Pro 权益；当前开发版可完整体验，虚拟支付尚未接入。</view>
+    <view class="hint hint--warn" style="margin-top:16rpx">家长可自行添加互动问答内容，仅保存在本家庭账号下，可随时修改或删除。</view>
   </block>
 
   <view class="fab" bindtap="goQuestionEdit">+</view>

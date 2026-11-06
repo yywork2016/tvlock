@@ -42,6 +42,11 @@ const SHOW_TIMER = [
 
 const TEMP_MINUTES = [5, 10, 15];
 
+// 订阅入口总开关。个人主体小程序在备案 / 认证 / 工具类目 / 虚拟支付开通 /
+// 道具与发货推送配置完成前，页面不得出现价格、套餐与购买引导（备案描述须与截图一致）。
+// 后台全部就绪后改回 true 即可恢复，无需改动页面代码。
+const SUBSCRIPTION_ENABLED = false;
+
 const PHASES = {
   locked: { label: '等待答题', tone: 'warn', desc: '电视已锁屏，等孩子答对一题' },
   quiz: { label: '答题中', tone: 'warn', desc: '孩子正在作答' },
@@ -90,6 +95,7 @@ module.exports = {
   DAILY_LIMITS,
   SHOW_TIMER,
   TEMP_MINUTES,
+  SUBSCRIPTION_ENABLED,
   PHASES,
   COMMAND_LABELS,
   DEFAULT_CONFIG,

@@ -79,7 +79,7 @@
         </view>
         <text class="list-arrow">›</text>
       </view>
-      <view class="list-item" bindtap="openSheet" data-type="subscription">
+      <view wx:if="{{subscriptionEnabled}}" class="list-item" bindtap="openSheet" data-type="subscription">
         <view class="grow">
           <view class="text strong">订阅与权益</view>
           <view class="small">当前 {{planText}} · 自定义题 / 错题本 / 完整报告</view>
@@ -138,7 +138,7 @@
       <button wx:if="{{pinEnabled}}" class="btn btn-plain btn-block" style="margin-top:16rpx" bindtap="disablePin" disabled="{{submitting}}">关闭家长 PIN</button>
     </block>
 
-    <block wx:elif="{{sheet.type == 'subscription'}}">
+    <block wx:elif="{{subscriptionEnabled &amp;&amp; sheet.type == 'subscription'}}">
       <view class="sheet-title">订阅与权益</view>
       <view class="sheet-desc">{{subscription.status_text}}。开通后解锁自定义题目、错题本与完整报告；一次性购买，到期不自动扣费。</view>
 

@@ -1,6 +1,7 @@
 const store = require('../../utils/store.js');
 const fmt = require('../../utils/format.js');
 const privacy = require('../../utils/privacy.js');
+const { SUBSCRIPTION_ENABLED } = require('../../config.js');
 
 const ORDER_STATUS = {
   pending: '待支付',
@@ -54,6 +55,7 @@ Page({
     children: [],
     devices: [],
     pinEnabled: false,
+    subscriptionEnabled: SUBSCRIPTION_ENABLED,
     planText: '免费版',
     subscription: null,
     sheet: { visible: false, type: '' },
@@ -70,10 +72,12 @@ Page({
     const app = getApp();
     if (app && app.globalData && app.globalData.openSubscription) {
       app.globalData.openSubscription = false;
-      this.setData({
-        sheet: { visible: true, type: 'subscription' },
-        pinOldInput: '', pinInput: '', pinConfirmInput: '', confirmInput: '',
-      });
+      if (SUBSCRIPTION_ENABLED) {
+        this.setData({
+          sheet: { visible: true, type: 'subscription' },
+          pinOldInput: '', pinInput: '', pinConfirmInput: '', confirmInput: '',
+        });
+      }
     }
     this.refresh();
   },
@@ -84,7 +88,7 @@ Page({
       const session = await store.getSession();
       const devices = await store.getDevices();
       const pin = await store.getPin();
-      const subscription = await store.getSubscription();
+      const subscription = SUBSCRIPTION_ENABLED ? await store.getSubscription() : null;
       this.setData({
         loading: false,
         badge: store.getBadge(),
@@ -136,6 +140,7 @@ Page({
 
   openSheet(event) {
     const type = event.currentTarget.dataset.type;
+    if (type === 'subscription' && !SUBSCRIPTION_ENABLED) return;
     this.setData({
       sheet: { visible: true, type },
       pinOldInput: '', pinInput: '', pinConfirmInput: '', confirmInput: '',
