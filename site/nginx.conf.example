@@ -1,0 +1,49 @@
+# /etc/nginx/sites-available/tvlock
+# 前置：Go 服务已改为 KIDSLOCK_ADDR=127.0.0.1:8080（见 README 第五节）
+# 证书：腾讯云免费 SSL，路径按实际替换
+
+server {
+    listen 80;
+    server_name tvlock.cn www.tvlock.cn;
+    return 301 https://tvlock.cn$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name tvlock.cn;
+
+    ssl_certificate     /etc/nginx/cert/tvlock.cn.pem;
+    ssl_certificate_key /etc/nginx/cert/tvlock.cn.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    root  /var/www/tvlock-site;
+    index index.html;
+    access_log /var/log/nginx/tvlock.access.log;
+
+    # 静态说明页：/、/tv/、/assets/、/download/
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # 小程序 API、运营后台、健康检查一律回源到 Go
+    # 包含 /v1/ws/parent 与 /v1/ws/device，必须带 Upgrade 头
+    location ~ ^/(v1/|admin|healthz) {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # 安装包强制下载，禁止浏览器当作文本打开
+    location ~* \.apk$ {
+        add_header Content-Disposition 'attachment';
+        add_header X-Content-Type-Options nosniff;
+        try_files $uri =404;
+    }
+}

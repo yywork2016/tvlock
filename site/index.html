@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="个人开发的免费家庭电视设备使用时长管理工具，功能说明、获取方式与安装步骤。">
+<title>家庭设备工具使用说明</title>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap">
+    <p class="eyebrow">个人开发的免费家用工具 · 使用与安装说明</p>
+    <h1 data-site-name>家庭设备工具使用说明</h1>
+    <p class="lead">本站介绍一款由个人开发者免费提供的家庭电视设备使用时长管理工具，工具名称：<b data-product-name>家庭电视管控助手</b>。以下为功能说明、获取方式与安装步骤。</p>
+    <p class="meta">
+      <span>免费提供</span><span>个人开发</span><span>非商业用途</span>
+      <span class="meta-date">最近更新：<time data-updated></time></span>
+    </p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <nav class="toc" aria-label="页面目录">
+    <span>本页内容</span>
+    <a href="#about">功能简介</a>
+    <a href="#get">获取与安装</a>
+    <a href="#start">三步上手</a>
+    <a href="#usage">使用说明</a>
+    <a href="#changelog">版本记录</a>
+    <a href="#privacy">隐私政策</a>
+  </nav>
+
+  <section id="about">
+    <h2>一、功能简介</h2>
+    <p class="section-note">工具由电视端与家长端两部分组成，两端配对后由家长在手机上完成设置。</p>
+    <div class="feature-grid">
+      <div class="feature"><b>每日使用时长</b><span>为家庭电视设定每天可用的总时长，到点后自动进入锁定状态。</span></div>
+      <div class="feature"><b>休息提醒</b><span>连续使用达到设定时间时提示休息，避免长时间盯着屏幕。</span></div>
+      <div class="feature"><b>临时锁定</b><span>家长可随时从手机端发起临时锁定，立即暂停电视使用。</span></div>
+      <div class="feature"><b>互动问答</b><span>孩子完成家长自行设置的互动问答后继续使用，题目完全由家长填写。</span></div>
+    </div>
+  </section>
+
+  <section id="get">
+    <h2>二、获取与安装</h2>
+    <p class="section-note">请分别获取电视端与家长端。两个二维码用途不同，不要混用。</p>
+
+    <div class="cards">
+      <article class="card">
+        <span class="card-kicker">01 / 电视端</span>
+        <h3>在电视上安装</h3>
+        <div class="qr" id="tvQr" aria-label="电视端安装说明页二维码"></div>
+        <p>用手机扫描上方二维码查看电视端安装说明；也可直接在电视浏览器打开 <code data-tv-short>tvlock.cn/tv</code>。</p>
+        <p class="note" data-apk-meta></p>
+        <a class="btn btn--disabled" data-apk-link aria-disabled="true">安装包待发布</a>
+        <p class="note">手机扫码后取得的安装包需通过 U 盘或文件传输装入电视，手机本身无法直接安装。</p>
+      </article>
+
+      <article class="card">
+        <span class="card-kicker">02 / 家长端</span>
+        <h3>在微信中打开</h3>
+        <div class="qr" id="wxQr" aria-label="家长端小程序码"></div>
+        <p>使用微信「扫一扫」打开家长端小程序，完成设备绑定、时长设置与临时锁定。</p>
+        <p class="note">此处应使用微信后台生成的小程序码。小程序没有公开网址，请勿用普通网址二维码代替。</p>
+      </article>
+    </div>
+
+    <div class="callout" data-prelaunch>
+      当前为备案准备页面：域名尚未解析、安装包与小程序码尚未发布，二维码与按钮处于占位状态。备案通过并完成发布后，只需修改 <code>config.js</code> 即可全部启用。
+    </div>
+  </section>
+
+  <section id="start">
+    <h2>三、三步上手</h2>
+    <ol class="steps">
+      <li><b>安装电视端</b><span>按上方说明在电视上安装并打开，屏幕会显示配对信息。</span></li>
+      <li><b>打开家长端</b><span>用微信扫描家长端小程序码，按提示完成设备绑定。</span></li>
+      <li><b>设置并同步</b><span>在小程序里设定每日可用时长、休息提醒与互动问答，设置会同步到已绑定的电视。</span></li>
+    </ol>
+  </section>
+
+  <section id="usage">
+    <h2>四、使用说明</h2>
+    <ul class="simple-list">
+      <li>相关设置由开发者自建的服务端保存，仅用于该家庭内部设备之间的配置同步。</li>
+      <li>互动问答由家长自行填写，仅作为继续使用的确认条件。</li>
+      <li>电视端暂时离线时，按最近一次同步到的设置继续生效；恢复联网后自动重新同步。</li>
+      <li>更换电视或重新安装后，在家长端重新绑定设备即可。</li>
+      <li>使用中遇到问题，可通过页脚邮箱联系开发者，本站不设留言板与用户评论区。</li>
+    </ul>
+  </section>
+
+  <section id="changelog">
+    <h2>五、版本记录</h2>
+    <ul class="simple-list">
+      <li>2026-11-06　建立本说明页；工具版本 <span data-version>0.1.0</span>（开发中，安装包待发布）。</li>
+    </ul>
+  </section>
+
+  <section id="privacy">
+    <h2>六、隐私政策摘要</h2>
+    <p>本工具仅保存完成设备绑定与配置同步所必需的信息，包括家长端标识、设备标识、家庭名称、时长设置与家长自填的问答内容。这些信息不向第三方提供，也不用于其他用途。家长可在小程序内注销账号并删除相关数据。完整说明见小程序内的隐私政策页面。</p>
+    <p class="section-note">本站为静态说明页，不设账号注册、不收集表单内容、不提供内容发布、信息检索或第三方入驻服务。</p>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <ul>
+      <li><a data-icp-link href="https://beian.miit.gov.cn/" target="_blank" rel="noopener"><span data-icp></span></a></li>
+      <li><a data-police-link href="https://beian.mps.gov.cn/" target="_blank" rel="noopener"><span data-police></span></a></li>
+      <li><a data-contact-link><span data-contact></span></a></li>
+      <li>© <span data-year></span> 个人开发者</li>
+    </ul>
+    <p class="disclaimer">本站为个人开发者免费提供的工具使用与安装说明，非商业用途，不收取任何费用，也不提供任何有偿服务。页面所列安装包与小程序均由开发者本人制作，不涉及需主管部门前置审批的服务内容。</p>
+  </div>
+</footer>
+
+<script src="config.js"></script>
+<script src="assets/qrcode.js"></script>
+<script src="assets/site.js"></script>
+</body>
+</html>

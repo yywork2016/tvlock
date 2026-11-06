@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="电视端安装说明：在电视浏览器打开短址，下载并安装，再与家长端小程序绑定。">
+<title>电视端安装说明</title>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body class="tv">
+
+<header class="site-head">
+  <div class="wrap">
+    <p class="eyebrow"><span data-site-name>家庭设备工具使用说明</span> / 电视端</p>
+    <h1>在电视上安装</h1>
+    <p class="lead">用电视浏览器打开下面的短址，或用手机扫描二维码在手机上查看本说明。安装完成后与家长端小程序配对即可使用。</p>
+    <div class="short-url" data-tv-short>tvlock.cn/tv</div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="tv-cols">
+    <div>
+      <section id="qr">
+        <h2>手机查看本说明</h2>
+        <div class="card">
+          <div class="qr" id="tvQr" aria-label="本安装说明页二维码"></div>
+          <p class="section-note">用手机扫码，边看说明边在电视上操作。</p>
+        </div>
+      </section>
+    </div>
+
+    <div>
+      <section id="steps">
+        <h2>安装步骤</h2>
+        <ol class="steps">
+          <li><b>打开本页</b><span>在电视浏览器地址栏输入 <code data-tv-short>tvlock.cn/tv</code>。</span></li>
+          <li><b>取得安装包</b><span>点下方「获取安装包」，或把手机下载好的文件通过 U 盘、文件传输装入电视。</span></li>
+          <li><b>允许安装</b><span>首次安装需在电视系统设置中允许「未知来源」应用，安装完成后可关闭该开关。</span></li>
+          <li><b>打开并配对</b><span>打开工具后屏幕显示配对信息，在微信中打开家长端小程序完成绑定。</span></li>
+          <li><b>完成设置</b><span>在小程序中设定每日可用时长、休息提醒与互动问答。</span></li>
+        </ol>
+      </section>
+    </div>
+  </div>
+
+  <section id="download">
+    <h2>获取安装包</h2>
+    <p class="section-note" data-apk-meta></p>
+    <p><a class="btn btn--disabled" data-apk-link aria-disabled="true">安装包待发布</a></p>
+    <div class="callout" data-prelaunch>
+      安装包尚未发布，按钮暂不可用。发布 release 签名包后，在 <code>config.js</code> 中把 <code>apk.ready</code> 改为 <code>true</code> 并填写版本、大小与 SHA256 校验值。
+    </div>
+    <div class="callout">
+      手机扫码下载的安装包不会自动装到电视上，需通过 U 盘、文件传输或 ADB 装入电视。安装前请核对 SHA256 校验值，确认文件完整。
+    </div>
+  </section>
+
+  <section id="back">
+    <h2>返回</h2>
+    <p><a class="btn-ghost" href="../">返回说明首页</a></p>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <ul>
+      <li><a data-icp-link href="https://beian.miit.gov.cn/" target="_blank" rel="noopener"><span data-icp></span></a></li>
+      <li><a data-police-link href="https://beian.mps.gov.cn/" target="_blank" rel="noopener"><span data-police></span></a></li>
+      <li><a data-contact-link><span data-contact></span></a></li>
+      <li>© <span data-year></span> 个人开发者</li>
+    </ul>
+    <p class="disclaimer">本站为个人开发者免费提供的工具使用与安装说明，非商业用途，不收取任何费用，也不提供任何有偿服务。</p>
+  </div>
+</footer>
+
+<script src="../config.js"></script>
+<script src="../assets/qrcode.js"></script>
+<script src="../assets/site.js"></script>
+</body>
+</html>
