@@ -1,11 +1,20 @@
 // 「家庭电视管控助手」家长掌控端 · 业务常量
 // 科目 key 与 server/internal/api/devices.go 的 allowedSubjects 保持一致。
+// 前 4 项为小学题库科目，后 6 项为 2026 秋新版八上（初二）新增科目；
+// 内置题按 grade 过滤，小学孩子不会抽到初中题，所以默认全量启用是安全的。
+// 年级取值全链路统一：0 = 幼儿，1-6 = 小学，7 = 初一，8 = 初二，9 = 初三。
 
 const SUBJECTS = [
   { key: 'math', name: '数学', emoji: '🔢' },
   { key: 'pinyin', name: '拼音', emoji: '🔤' },
   { key: 'english', name: '英语', emoji: '🔠' },
   { key: 'poetry', name: '古诗', emoji: '📜' },
+  { key: 'chinese', name: '语文', emoji: '📖' },
+  { key: 'physics', name: '物理', emoji: '🔭' },
+  { key: 'ethics', name: '道德与法治', emoji: '⚖️' },
+  { key: 'history', name: '历史', emoji: '🏛️' },
+  { key: 'geography', name: '地理', emoji: '🗺️' },
+  { key: 'biology', name: '生物', emoji: '🧬' },
 ];
 
 const GRADES = [
@@ -16,7 +25,9 @@ const GRADES = [
   { value: 4, name: '四年级' },
   { value: 5, name: '五年级' },
   { value: 6, name: '六年级' },
-  { value: 7, name: '初中' },
+  { value: 7, name: '初一' },
+  { value: 8, name: '初二' },
+  { value: 9, name: '初三' },
 ];
 
 const DIFFICULTIES = [
@@ -72,7 +83,7 @@ const COMMAND_LABELS = {
 const DEFAULT_CONFIG = {
   unlock_minutes: 10,
   daily_limit_minutes: 60,
-  subjects: ['math', 'pinyin', 'english', 'poetry'],
+  subjects: ['math', 'pinyin', 'english', 'poetry', 'chinese', 'physics', 'ethics', 'history', 'geography', 'biology'],
   show_timer: 'always',
   show_explanation: true,
   wrong_review: true,

@@ -29,6 +29,27 @@ class LockDeviceAdmin : DeviceAdminReceiver() {
         fun isSupported(context: Context): Boolean =
             context.getSystemService(DevicePolicyManager::class.java) != null && isActive(context) ||
                 context.getSystemService(DevicePolicyManager::class.java) != null
+
+        /**
+         * 是否为设备所有者（DO）。
+         *
+         * DO 只能用 `adb shell dpm set-device-owner` 一次性设置，装完应用后由装机脚本完成；
+         * 置为 DO 后系统才允许应用自己进入 lockTask（kiosk），HOME/BACK 由系统直接拦掉。
+         */
+        fun isDeviceOwner(context: Context): Boolean {
+            val manager = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+            return runCatching { manager.isDeviceOwnerApp(context.packageName) }.getOrDefault(false)
+        }
+
+        /** 只有 DO 才能免确认进入 kiosk；失败时返回 false，界面按普通模式降级。 */
+        fun enableKiosk(context: Context): Boolean {
+            val manager = context.getSystemService(DevicePolicyManager::class.java) ?: return false
+            if (!isDeviceOwner(context)) return false
+            return runCatching {
+                manager.setLockTaskPackages(component(context), arrayOf(context.packageName))
+                true
+            }.getOrDefault(false)
+        }
     }
 
     override fun onEnabled(context: Context, intent: Intent) {

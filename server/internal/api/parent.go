@@ -277,8 +277,9 @@ func (r childReq) validate() (string, int, string, error) {
 	if n := utf8.RuneCountInString(name); n == 0 || n > 20 {
 		return "", 0, "", badRequest("孩子昵称需为 1-20 个字符")
 	}
-	if r.Grade < 0 || r.Grade > 7 {
-		return "", 0, "", badRequest("grade must be 0-7")
+	// 年级全链路统一：0 幼儿 / 1-6 小学 / 7 初一 / 8 初二 / 9 初三。
+	if r.Grade < 0 || r.Grade > 9 {
+		return "", 0, "", badRequest("grade must be 0-9")
 	}
 	avatar := strings.TrimSpace(r.Avatar)
 	if utf8.RuneCountInString(avatar) > 8 {
@@ -384,10 +385,10 @@ func (r parentQuestionReq) validate() (store.QuestionInput, error) {
 		Status:       strings.TrimSpace(r.Status),
 	}
 	if !allowedSubjects[in.Subject] {
-		return in, badRequest("subject must be math/pinyin/english/poetry")
+		return in, badRequest("subject is not in allowedSubjects")
 	}
-	if in.Grade < 0 || in.Grade > 7 {
-		return in, badRequest("grade must be 0-7")
+	if in.Grade < 0 || in.Grade > 9 {
+		return in, badRequest("grade must be 0-9")
 	}
 	if in.Type == "" {
 		in.Type = "choice"

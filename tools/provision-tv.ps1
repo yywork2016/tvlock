@@ -1,0 +1,194 @@
+﻿<#
+.SYNOPSIS
+    KidsLock 电视端一键装机：安装 APK、授予全部系统授权、启动并自检。
+
+.DESCRIPTION
+    把原本需要在电视上手动点四次的授权，改成在电脑上跑一条命令完成：
+      1. 安装 / 覆盖安装 APK
+      2. 授予「使用情况访问」「悬浮窗」两项 AppOps 权限
+      3. 开启无障碍服务（写入 secure settings）
+      4. 尝试激活设备管理员（可选；部分 ROM 屏蔽 adb 激活，失败不影响锁定）
+      5. 可选：设置为设备所有者（Device Owner），获得系统级 kiosk
+      6. 启动应用并输出各项授权的实际状态
+
+    重要：Android 不允许普通应用自行开启这些权限，所以必须经由 adb 完成。
+    本脚本可重复执行，升级 APK 时重新跑一次即可。
+
+.PARAMETER Ip
+    电视的局域网 IP，例如 192.168.1.100（端口默认 5555）。
+
+.PARAMETER Apk
+    APK 路径，默认取 tv\app\build\outputs\apk\debug\app-debug.apk。
+
+.PARAMETER Adb
+    adb 可执行文件路径，默认自动查找 Android SDK 或 PATH。
+
+.PARAMETER DeviceOwner
+    额外把本应用设为设备所有者。注意：部分机型要求恢复出厂后、无任何账号时才能设置，
+    设置成功后应用将无法直接卸载（需先 dpm remove-active-admin 或恢复出厂）。
+
+.EXAMPLE
+    .\tools\provision-tv.ps1 -Ip 192.168.1.100
+
+.EXAMPLE
+    .\tools\provision-tv.ps1 -Ip 192.168.1.100 -DeviceOwner
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Ip,
+
+    [string]$Apk = "",
+    [string]$Adb = "",
+    [int]$Port = 5555,
+    [int]$WaitSeconds = 40,
+    [switch]$DeviceOwner
+)
+
+$ErrorActionPreference = "Stop"
+$package = "com.kidslock.tv"
+$activity = "$package/.ui.LockActivity"
+$a11yComponent = "$package/$package.service.LockAccessibilityService"
+$adminComponent = "$package/$package.service.LockDeviceAdmin"
+
+function Write-Step([string]$text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }
+function Write-Ok([string]$text) { Write-Host "  [OK]   $text" -ForegroundColor Green }
+function Write-Warn([string]$text) { Write-Host "  [WARN] $text" -ForegroundColor Yellow }
+function Write-Err([string]$text) { Write-Host "  [FAIL] $text" -ForegroundColor Red }
+
+function Resolve-Adb {
+    param([string]$explicitPath)
+    if ($explicitPath) {
+        if (-not (Test-Path $explicitPath)) { throw "找不到 adb：$explicitPath" }
+        return (Resolve-Path $explicitPath).Path
+    }
+    $candidates = @(
+        "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe",
+        "C:\Android\platform-tools\adb.exe"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    $cmd = Get-Command adb.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw "未找到 adb.exe，请用 -Adb 指定路径，或先安装 Android SDK platform-tools。"
+}
+
+function Resolve-Apk {
+    param([string]$explicitPath)
+    if ($explicitPath) {
+        if (-not (Test-Path $explicitPath)) { throw "找不到 APK：$explicitPath" }
+        return (Resolve-Path $explicitPath).Path
+    }
+    $repo = Split-Path -Parent $PSScriptRoot
+    $default = Join-Path $repo "tv\app\build\outputs\apk\debug\app-debug.apk"
+    if (-not (Test-Path $default)) {
+        throw "默认 APK 不存在：$default`n请先执行 gradlew assembleDebug，或用 -Apk 指定。"
+    }
+    return (Resolve-Path $default).Path
+}
+
+$adbExe = Resolve-Adb -explicitPath $Adb
+$apkPath = Resolve-Apk -explicitPath $Apk
+$target = "${Ip}:${Port}"
+
+Write-Step "环境"
+Write-Ok "adb : $adbExe"
+Write-Ok "apk : $apkPath"
+Write-Ok "目标: $target"
+
+& $adbExe start-server | Out-Null
+
+Write-Step "连接电视"
+& $adbExe connect $target | Out-Null
+$connected = $false
+for ($i = 0; $i -lt $WaitSeconds; $i++) {
+    $line = (& $adbExe devices) -split "`n" | Where-Object { $_ -match [regex]::Escape($target) }
+    if ($line -match "\sdevice$") { $connected = $true; break }
+    if ($line -match "unauthorized") {
+        Write-Warn "电视未授权：请在屏幕上勾选「一律允许」并点确定，脚本继续等待…"
+    }
+    Start-Sleep -Seconds 1
+}
+if (-not $connected) {
+    throw "连接失败。请确认：电视已开机、已开启 ADB 调试、与本机同一局域网、屏幕上已允许调试授权。"
+}
+Write-Ok "已连接（$((& $adbExe -s $target shell getprop ro.product.model) | Out-String).Trim()）"
+
+Write-Step "安装 APK（覆盖安装，授予运行时权限）"
+$install = & $adbExe -s $target install -r -g -t $apkPath 2>&1 | Out-String
+if ($install -match "Success") {
+    Write-Ok "安装成功"
+} elseif ($install -match "INSTALL_FAILED_VERSION_DOWNGRADE") {
+    Write-Warn "版本降级被拒绝。如需强制降级，先卸载（会清空本地数据）：adb uninstall $package"
+    throw "安装失败：$install"
+} else {
+    throw "安装失败：$install"
+}
+
+# 先启动应用：am force-stop 会被系统清掉无障碍授权，所以后续一律不再 force-stop。
+Write-Step "启动应用"
+& $adbExe -s $target shell am start -n $activity | Out-Null
+Start-Sleep -Seconds 3
+$pidText = ((& $adbExe -s $target shell pidof $package) | Out-String).Trim()
+if ($pidText) { Write-Ok "进程已启动 pid=$pidText" } else { Write-Warn "进程未启动，界面可能仍在初始化" }
+
+Write-Step "授予增强权限"
+& $adbExe -s $target shell appops set $package GET_USAGE_STATS allow | Out-Null
+& $adbExe -s $target shell appops set $package SYSTEM_ALERT_WINDOW allow | Out-Null
+Write-Ok "使用情况访问 / 悬浮窗已放行"
+
+Write-Step "开启无障碍服务"
+& $adbExe -s $target shell settings put --user 0 secure enabled_accessibility_services $a11yComponent | Out-Null
+& $adbExe -s $target shell settings put --user 0 secure accessibility_enabled 1 | Out-Null
+$enabledA11y = ((& $adbExe -s $target shell settings get secure enabled_accessibility_services) | Out-String).Trim()
+if ($enabledA11y -match [regex]::Escape($package)) {
+    Write-Ok "无障碍已启用"
+} else {
+    Write-Warn "系统未接受无障碍设置（部分 ROM 需手动开启）"
+}
+
+Write-Step "激活设备管理员（可选，失败不影响锁定）"
+# 部分 ROM（如小米电视）会返回 Success 但实际未写入，所以一律以 dumpsys 为准。
+& $adbExe -s $target shell dpm set-active-admin $adminComponent 2>&1 | Out-Null
+$adminDump = ((& $adbExe -s $target shell dumpsys device_policy) | Out-String)
+$adminActive = $adminDump -match [regex]::Escape($package)
+if ($adminActive) {
+    Write-Ok "设备管理员已激活（可防卸载）"
+} else {
+    Write-Warn "设备管理员未生效：该系统 ROM 屏蔽 adb 激活，可忽略；不影响锁屏与拦截"
+}
+
+if ($DeviceOwner) {
+    Write-Step "设置设备所有者（可选项，通常需要恢复出厂且无账号）"
+    $doOut = & $adbExe -s $target shell dpm set-device-owner $adminComponent 2>&1 | Out-String
+    if ($doOut -match "Success") {
+        Write-Ok "设备所有者已设置，锁定期将启用系统级 kiosk"
+    } else {
+        Write-Warn ("未能设为设备所有者：" + $doOut.Trim())
+    }
+}
+
+Write-Step "刷新界面"
+# 再次 am start 触发 onResume，让权限状态马上刷新（不要用 force-stop）。
+& $adbExe -s $target shell am start -n $activity | Out-Null
+Start-Sleep -Seconds 2
+
+Write-Step "自检"
+$overlay = ((& $adbExe -s $target shell appops get $package SYSTEM_ALERT_WINDOW) | Out-String)
+$usage = ((& $adbExe -s $target shell appops get $package GET_USAGE_STATS) | Out-String)
+$a11y = ((& $adbExe -s $target shell settings get secure enabled_accessibility_services) | Out-String)
+$owners = ((& $adbExe -s $target shell dpm list owners) | Out-String)
+$version = ((& $adbExe -s $target shell dumpsys package $package) | Select-String -Pattern "versionName=" | Select-Object -First 1)
+
+$rows = @(
+    [pscustomobject]@{ 项目 = "悬浮窗（可选）"; 状态 = if ($overlay -match "allow") { "已开启" } else { "未开启" } },
+    [pscustomobject]@{ 项目 = "使用情况访问（可选）"; 状态 = if ($usage -match "allow") { "已开启" } else { "未开启" } },
+    [pscustomobject]@{ 项目 = "无障碍服务（必需）"; 状态 = if ($a11y -match [regex]::Escape($package)) { "已开启" } else { "未开启" } },
+    [pscustomobject]@{ 项目 = "设备管理员（可选）"; 状态 = if ($adminActive) { "已激活" } else { "未激活" } },
+    [pscustomobject]@{ 项目 = "设备所有者（可选）"; 状态 = if ($owners -match [regex]::Escape($package)) { "已启用" } else { "未启用" } }
+)
+$rows | Format-Table -AutoSize | Out-String | Write-Host
+
+if ($version) { Write-Host "  当前版本：$version" }
+Write-Host "`n装机完成。若电视重启后 ADB 被系统关闭，需要重新打开 ADB 调试再跑本脚本。" -ForegroundColor Cyan

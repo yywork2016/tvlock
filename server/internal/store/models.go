@@ -92,7 +92,7 @@ func DefaultConfig() Config {
 	return Config{
 		UnlockMinutes:     10,
 		DailyLimitMinutes: 60,
-		Subjects:          []string{"math", "pinyin", "english", "poetry"},
+		Subjects:          []string{"math", "pinyin", "english", "poetry", "chinese", "physics", "ethics", "history", "geography", "biology"},
 		ShowTimer:         "always",
 		Difficulty:        "normal",
 		ShowExplanation:   true,

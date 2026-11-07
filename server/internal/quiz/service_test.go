@@ -42,3 +42,33 @@ func TestFilterDifficultyFallsBackWhenPoolEmpty(t *testing.T) {
 		t.Fatalf("must not lock the child out when no matching difficulty exists: %+v", got)
 	}
 }
+
+// 年级体系：0 幼儿 / 1-6 小学 / 7 初一 / 8 初二 / 9 初三。
+// 初中段本年级无题时先复用八上题库（8），避免旧「初中=7」档案升级后掉到小学题。
+func TestScopeGrades(t *testing.T) {
+	cases := []struct {
+		grade int
+		want  []int
+	}{
+		{0, []int{0}},
+		{3, []int{3, 2, 1}},
+		{6, []int{6, 5, 4, 3, 2, 1}},
+		{7, []int{7, 8, 9, 6, 5, 4, 3, 2, 1}},
+		{8, []int{8, 7, 9, 6, 5, 4, 3, 2, 1}},
+		{9, []int{9, 8, 7, 6, 5, 4, 3, 2, 1}},
+	}
+	for _, tc := range cases {
+		got := scopeGrades(tc.grade)
+		if len(got) != len(tc.want) {
+			t.Fatalf("grade %d: got %v, want %v", tc.grade, got, tc.want)
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Fatalf("grade %d: got %v, want %v", tc.grade, got, tc.want)
+			}
+		}
+		if got[0] != tc.grade {
+			t.Errorf("grade %d: first candidate must be the child's own grade, got %v", tc.grade, got)
+		}
+	}
+}

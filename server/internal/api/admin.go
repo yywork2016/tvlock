@@ -217,10 +217,11 @@ func (r questionReq) validate() (store.QuestionInput, error) {
 		Status:       strings.TrimSpace(r.Status),
 	}
 	if !allowedSubjects[in.Subject] {
-		return in, badRequest("subject must be math/pinyin/english/poetry")
+		return in, badRequest("subject is not in allowedSubjects")
 	}
-	if in.Grade < 1 || in.Grade > 6 {
-		return in, badRequest("grade must be 1-6")
+	// 年级与家长端对齐：0 = 幼儿，1-6 = 小学，7/8/9 = 初一/初二/初三（八上题目挂在 8）。
+	if in.Grade < 0 || in.Grade > 9 {
+		return in, badRequest("grade must be 0-9")
 	}
 	if in.Type == "" {
 		in.Type = "choice"

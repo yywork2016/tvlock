@@ -105,13 +105,8 @@ class QuizEngine(
         return result
     }
 
-    private fun subjectOf(section: String): Subject = when (section.lowercase()) {
-        "math" -> Subject.MATH
-        "pinyin" -> Subject.PINYIN
-        "english" -> Subject.ENGLISH
-        "poetry" -> Subject.POETRY
-        else -> Subject.CUSTOM
-    }
+    // 科目映射统一走 Subject.fromServer，避免新增科目时两处映射不一致。
+    private fun subjectOf(section: String): Subject = Subject.fromServer(section)
 
     private fun generateMath(grade: Int): QuizQuestion {
         val (stem, answer) = when (grade) {

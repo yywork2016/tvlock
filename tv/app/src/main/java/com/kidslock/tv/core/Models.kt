@@ -6,15 +6,27 @@ enum class Subject(val label: String) {
     PINYIN("拼音"),
     ENGLISH("英语"),
     POETRY("古诗"),
+    CHINESE("语文"),
+    PHYSICS("物理"),
+    ETHICS("道德与法治"),
+    HISTORY("历史"),
+    GEOGRAPHY("地理"),
+    BIOLOGY("生物"),
     CUSTOM("自定义");
 
     companion object {
-        /** 服务端 questions.subject 取值 → 本地科目标签。未知题型归到自定义。 */
+        /** 服务端 questions.subject 取值 → 本地科目标签。未知科目归到自定义。 */
         fun fromServer(value: String?): Subject = when (value?.lowercase()) {
             "math" -> MATH
-            "pinyin", "chinese", "hanzi" -> PINYIN
+            "pinyin", "hanzi" -> PINYIN
+            "chinese" -> CHINESE
             "english" -> ENGLISH
             "poetry" -> POETRY
+            "physics" -> PHYSICS
+            "ethics", "daofa", "politics" -> ETHICS
+            "history" -> HISTORY
+            "geography" -> GEOGRAPHY
+            "biology" -> BIOLOGY
             else -> CUSTOM
         }
     }
@@ -26,6 +38,19 @@ data class ChildProfile(
     val name: String,
     val grade: Int
 )
+
+/**
+ * 年级展示，与家长端 GRADES 保持一致：0 幼儿 / 1-6 小学 / 7 初一 / 8 初二 / 9 初三。
+ * 初中三个年级不能再显示成「7 年级」这类小学口径。
+ */
+fun gradeLabel(grade: Int): String = when (grade) {
+    0 -> "幼儿"
+    in 1..6 -> "${grade}年级"
+    7 -> "初一"
+    8 -> "初二"
+    9 -> "初三"
+    else -> "${grade}年级"
+}
 
 object Children {
     /** 未绑定 / 拉取失败时的兜底档案，保证本地也能完整跑通答题解锁。 */

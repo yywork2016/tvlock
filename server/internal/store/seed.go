@@ -1,39 +1,98 @@
 package store
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 )
 
+// questions_g8a.json 是八上（初二）内置题库的唯一数据源，随二进制一起发布。
+// tools/import-questions.js 也读同一份文件做校验与 SQL 导出，避免两处数据漂移。
+//
+//go:embed questions_g8a.json
+var g8aBankJSON []byte
+
 type seedQuestion struct {
-	ID          string
-	Subject     string
-	Grade       int
-	Stem        string
-	Options     []string
-	Correct     int
-	Explanation string
-	Difficulty  string
+	ID          string   `json:"id"`
+	Subject     string   `json:"subject"`
+	Grade       int      `json:"grade"`
+	Type        string   `json:"type"`
+	Stem        string   `json:"stem"`
+	Options     []string `json:"options"`
+	Correct     int      `json:"correct_index"`
+	Explanation string   `json:"explanation"`
+	Difficulty  string   `json:"difficulty"`
+	Chapter     string   `json:"chapter"`
+	Topic       string   `json:"topic"`
 }
 
-// SeedBuiltin 只在库中没有任何内置题时执行，保证重启幂等。
+// SeedBuiltin 按题目 ID 幂等补齐所有内置题。
+//
+// 早期实现是「库中只要已有 builtin 题就整体跳过」，这会让后续新增的内置题永远
+// 同步不到已经跑起来的库（线上库就是这样）。改为逐题 INSERT OR IGNORE 后，
+// 服务每次启动都会补上缺失的题目，同时不会覆盖家长编辑过或已停用的题。
 func (s *Store) SeedBuiltin() error {
-	var count int
-	if err := s.DB.QueryRow(`SELECT COUNT(1) FROM questions WHERE source = 'builtin'`).Scan(&count); err != nil {
-		return err
+	var bank struct {
+		Grade     int            `json:"grade"`
+		Questions []seedQuestion `json:"questions"`
 	}
-	if count > 0 {
-		return nil
+	if err := json.Unmarshal(g8aBankJSON, &bank); err != nil {
+		return fmt.Errorf("parse builtin question bank: %w", err)
+	}
+	// 八上题库必须整体挂同一个年级（初二 = 8），避免同一批题被拆到多个年级。
+	if bank.Grade < 1 || bank.Grade > 9 {
+		return fmt.Errorf("builtin question bank has invalid grade %d", bank.Grade)
+	}
+	for _, q := range bank.Questions {
+		if q.Grade != bank.Grade {
+			return fmt.Errorf("builtin question %s has grade %d, want bank grade %d", q.ID, q.Grade, bank.Grade)
+		}
 	}
 
+	// 旧版把初中统一记作 grade=7，八上题也全部挂在 7。拆分初一/初二/初三后，
+	// 需要把已经跑起来的库里这些题校正到 8（初二），否则重启后初二孩子抽不到题。
+	// 只命中 source='builtin' 且 grade 仍是旧值 7 的八上题、只写 grade 字段：
+	// 家长或运营编辑过的题干、选项、状态都不会被覆盖，重复执行也没有副作用。
+	const legacyJuniorGrade = 7
+	if bank.Grade != legacyJuniorGrade {
+		if _, err := s.DB.Exec(`UPDATE questions SET grade = ?
+			WHERE id LIKE 'q_g8a_%' AND source = 'builtin' AND grade = ?`, bank.Grade, legacyJuniorGrade); err != nil {
+			return fmt.Errorf("migrate legacy builtin question grade: %w", err)
+		}
+	}
+
+	all := make([]seedQuestion, 0, len(builtinQuestions)+len(bank.Questions))
+	all = append(all, builtinQuestions...)
+	all = append(all, bank.Questions...)
+
 	now := TS(Now())
-	for _, q := range builtinQuestions {
+	seen := make(map[string]bool, len(all))
+	for _, q := range all {
+		if q.ID == "" || seen[q.ID] {
+			return fmt.Errorf("duplicate or empty builtin question id %q", q.ID)
+		}
+		seen[q.ID] = true
 		if q.Correct < 0 || q.Correct >= len(q.Options) {
 			return fmt.Errorf("seed question %s has invalid correct index", q.ID)
 		}
+		if q.Grade < 0 || q.Grade > 9 {
+			return fmt.Errorf("seed question %s has invalid grade %d", q.ID, q.Grade)
+		}
+		typ := q.Type
+		if typ == "" {
+			typ = "choice"
+		}
+		if typ != "choice" && typ != "judge" {
+			return fmt.Errorf("seed question %s has invalid type %q", q.ID, typ)
+		}
+		difficulty := q.Difficulty
+		if difficulty == "" {
+			difficulty = "normal"
+		}
 		_, err := s.DB.Exec(`INSERT OR IGNORE INTO questions (id, subject, grade, type, stem, options_json, answer_json,
 			explanation, difficulty, status, source, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-			q.ID, q.Subject, q.Grade, "choice", q.Stem, mustJSON(q.Options),
-			mustJSON(answerPayload{CorrectIndex: q.Correct}), q.Explanation, q.Difficulty, "active", "builtin", now)
+			q.ID, q.Subject, q.Grade, typ, q.Stem, mustJSON(q.Options),
+			mustJSON(answerPayload{CorrectIndex: q.Correct}), q.Explanation, difficulty, "active", "builtin", now)
 		if err != nil {
 			return err
 		}

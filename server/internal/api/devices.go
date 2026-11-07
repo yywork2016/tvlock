@@ -184,7 +184,18 @@ type configPatch struct {
 	PinnedQuestionID  *string             `json:"pinned_question_id"`
 }
 
-var allowedSubjects = map[string]bool{"math": true, "pinyin": true, "english": true, "poetry": true}
+// allowedSubjects 是全链路唯一的科目白名单，改动时必须同步：
+//
+//	miniprogram/config.js SUBJECTS / DEFAULT_CONFIG.subjects
+//	server/internal/webui/static/app.js SUBJECT_LABELS 与 index.html 的下拉选项
+//	tv/app/src/main/java/com/kidslock/tv/core/Models.kt Subject.fromServer
+//
+// 前 4 项是小学题科目，后 6 项是 2026 秋新版八上新增的初中科目，均需保留以兼容存量题库。
+var allowedSubjects = map[string]bool{
+	"math": true, "pinyin": true, "english": true, "poetry": true,
+	"chinese": true, "physics": true, "ethics": true,
+	"history": true, "geography": true, "biology": true,
+}
 
 func (h *Handler) putDeviceConfig(c *gin.Context) {
 	device, err := h.deviceForFamily(c, c.Param("id"))

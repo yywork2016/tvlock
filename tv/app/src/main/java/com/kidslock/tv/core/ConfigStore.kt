@@ -333,11 +333,27 @@ class ConfigStore(context: Context) {
         return rotatePairingCode()
     }
 
+    /** 手动刷新冷却剩余毫秒；>0 表示冷却中，避免连续换码把服务端打成限流。 */
+    fun pairingRotateRemainMillis(): Long {
+        val last = prefs.getLong(KEY_PAIRING_ROTATE_TS, 0L)
+        if (last <= 0L) return 0L
+        val remain = last + PAIRING_ROTATE_COOLDOWN_MILLIS - System.currentTimeMillis()
+        return if (remain > 0L) remain else 0L
+    }
+
     fun rotatePairingCode(): String {
+        val now = System.currentTimeMillis()
+        val existing = prefs.getString(KEY_PAIRING_CODE, null)
+        val expiresAt = prefs.getLong(KEY_PAIRING_EXPIRES, 0L)
+        // 冷却期内且旧码仍然有效：直接复用，不生成新码。
+        if (pairingRotateRemainMillis() > 0L && !existing.isNullOrEmpty() && now < expiresAt) {
+            return existing
+        }
         val code = String.format(Locale.CHINA, "%06d", Random.nextInt(100000, 1000000))
         prefs.edit()
             .putString(KEY_PAIRING_CODE, code)
-            .putLong(KEY_PAIRING_EXPIRES, System.currentTimeMillis() + PAIRING_CODE_TTL_MILLIS)
+            .putLong(KEY_PAIRING_EXPIRES, now + PAIRING_CODE_TTL_MILLIS)
+            .putLong(KEY_PAIRING_ROTATE_TS, now)
             .apply()
         return code
     }
@@ -387,6 +403,7 @@ class ConfigStore(context: Context) {
         const val KEY_SEEN = "seen_questions"
         const val KEY_PAIRING_CODE = "pairing_code"
         const val KEY_PAIRING_EXPIRES = "pairing_code_expires"
+        const val KEY_PAIRING_ROTATE_TS = "pairing_code_rotate_ts"
 
         const val KEY_SERVER_URL = "server_base_url"
         const val KEY_DEVICE_TOKEN = "device_token"
@@ -402,5 +419,6 @@ class ConfigStore(context: Context) {
         const val DEFAULT_DAILY_LIMIT = 60
         const val SEEN_WINDOW_MILLIS = 24 * 60 * 60 * 1000L
         const val PAIRING_CODE_TTL_MILLIS = 5 * 60 * 1000L
+        const val PAIRING_ROTATE_COOLDOWN_MILLIS = 60 * 1000L
     }
 }

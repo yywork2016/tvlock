@@ -1,11 +1,13 @@
 package com.kidslock.tv.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,22 +31,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kidslock.tv.core.FeedbackKind
 import com.kidslock.tv.core.SessionUi
-import com.kidslock.tv.ui.components.FocusableSurface
+import com.kidslock.tv.core.gradeLabel
 import com.kidslock.tv.ui.components.TvButton
 import com.kidslock.tv.ui.theme.KidsLockColors
-import kotlinx.coroutines.delay
 
 /** S2 答题页：题干一次性呈现，选中即提交，不允许跳过。 */
 @Composable
 fun QuizScreen(
     ui: SessionUi,
     showExplanation: Boolean,
+    selectedState: State<Int>,
     onAnswer: (Int) -> Unit,
     onDismissWrong: () -> Unit
 ) {
+    // 在 QuizScreen 内部读取选中状态：读取点就在本组合范围内，
+    // 索引变化时一定能触发本页重组（外部读到的值再传参可能被跳过）。
+    val selected = selectedState.value
     val question = ui.question
-    // 答题反馈期间关闭选项焦点，避免遮罩下误触；冷却期仍保留焦点，仅仅忽略提交。
+    // 答题反馈期间隐藏选中框，避免遮罩下误触；冷却期仍保留选中，仅仅忽略提交。
     val inputLocked = ui.feedback != FeedbackKind.NONE
+    val optionCount = question?.options?.size ?: 0
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -83,41 +90,31 @@ fun QuizScreen(
                         color = KidsLockColors.text
                     )
 
-                    key(question.id) {
-                        val requesters = remember {
-                            List(question.options.size) { FocusRequester() }
-                        }
-                        LaunchedEffect(Unit) {
-                            delay(200)
-                            requesters.firstOrNull()?.let { runCatching { it.requestFocus() } }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            for (rowIndex in 0 until (question.options.size + 1) / 2) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    for (columnIndex in 0..1) {
-                                        val optionIndex = rowIndex * 2 + columnIndex
-                                        if (optionIndex < question.options.size) {
-                                            FocusableSurface(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(82.dp),
-                                                enabled = !inputLocked,
-                                                focusRequester = requesters.getOrNull(optionIndex),
-                                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-                                                onClick = { onAnswer(optionIndex) }
-                                            ) {
-                                                Text(
-                                                    text = "${'A' + optionIndex}. ${question.options[optionIndex]}",
-                                                    fontSize = 20.sp,
-                                                    color = KidsLockColors.text
-                                                )
-                                            }
-                                        } else {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
+                    // 选项区纯展示：选中索引由 LockActivity 在 dispatchKeyEvent 里维护。
+                    // 这台电视上 Compose 的 focusable 节点经常拿不到焦点（冷启动、切回前台后
+                    // 首次按键只用来抢焦点），所以方向键改在 Activity 层统一接管，
+                    // 与多数电视应用的按键处理方式一致，行为完全确定。
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        for (rowIndex in 0 until (optionCount + 1) / 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                for (columnIndex in 0..1) {
+                                    val optionIndex = rowIndex * 2 + columnIndex
+                                    if (optionIndex < optionCount) {
+                                        OptionCard(
+                                            text = "${'A' + optionIndex}. ${question.options[optionIndex]}",
+                                            selected = !inputLocked && selected == optionIndex,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(82.dp)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
@@ -156,6 +153,49 @@ fun QuizScreen(
     }
 }
 
+/** 选项卡片：选中状态完全由外部索引决定，不参与 Compose 焦点竞争。 */
+@Composable
+private fun OptionCard(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    // 选中态用短促的动画过渡。
+    // 除了视觉更顺，这台电视的合成器在「纯静态重绘」时偶尔不真正上屏
+    // （状态已更新但画面还是旧的），有动画时 Compose 会连续出帧，刷新是确定的。
+    val fill by animateColorAsState(
+        targetValue = if (selected) KidsLockColors.surfaceAlt else KidsLockColors.surface,
+        animationSpec = tween(durationMillis = 120),
+        label = "optionFill"
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) KidsLockColors.focus else KidsLockColors.line,
+        animationSpec = tween(durationMillis = 120),
+        label = "optionRingColor"
+    )
+    val ringWidth by animateDpAsState(
+        targetValue = if (selected) 3.dp else 1.dp,
+        animationSpec = tween(durationMillis = 120),
+        label = "optionRingWidth"
+    )
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(fill)
+            .border(ringWidth, ringColor, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            fontSize = 20.sp,
+            color = KidsLockColors.text,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+        )
+    }
+}
+
 @Composable
 private fun GradingFeedback(text: String, onRetry: (() -> Unit)?) {
     Column(
@@ -179,7 +219,7 @@ private fun QuizHeader(ui: SessionUi) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "${ui.child?.name.orEmpty()} · ${ui.child?.grade ?: 0} 年级",
+                text = "${ui.child?.name.orEmpty()} · ${gradeLabel(ui.child?.grade ?: 0)}",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = KidsLockColors.text
@@ -258,9 +298,11 @@ private fun WrongFeedback(
             fontWeight = FontWeight.SemiBold,
             color = KidsLockColors.text
         )
-        if (showExplanation) {
+        // 解析文案有时本身就是「正确答案：X」，与上面一行重复，这里跳过。
+        val explanation = question.explanation.trim()
+        if (showExplanation && explanation.isNotEmpty() && explanation != "正确答案：$correctText") {
             Text(
-                text = question.explanation,
+                text = explanation,
                 fontSize = 16.sp,
                 color = KidsLockColors.muted
             )

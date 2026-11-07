@@ -61,6 +61,10 @@ class DeviceLink(
     private var reconnectScheduled = false
     private var ws: WebSocket? = null
 
+    /** 申请配对 token 失败后的退避窗口：避免撞上服务端频控后仍每秒重试。 */
+    private var pairingBackoffUntil = 0L
+    private var pairingFailures = 0
+
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -116,8 +120,11 @@ class DeviceLink(
     private fun startPairing() {
         pairingJob?.cancel()
         pairingJob = scope.launch {
-            var backoff = POLL_INTERVAL
             while (isActive) {
+                if (System.currentTimeMillis() < pairingBackoffUntil) {
+                    delay(1000)
+                    continue
+                }
                 try {
                     val wallNow = System.currentTimeMillis()
                     var token = config.pairingToken
@@ -139,7 +146,8 @@ class DeviceLink(
                         message = "请用家长端小程序扫码，或输入 6 位配对码",
                         serverUrl = config.serverBaseUrl
                     )
-                    backoff = POLL_INTERVAL
+                    pairingFailures = 0
+                    pairingBackoffUntil = 0L
 
                     val activeToken = token ?: continue
                     while (isActive) {
@@ -172,9 +180,14 @@ class DeviceLink(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    update(LinkStatus.ERROR, message = "连接失败：${shortError(e)}，正在重试")
-                    delay(backoff)
-                    backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF)
+                    pairingFailures = (pairingFailures + 1).coerceAtMost(3)
+                    val wait = (30_000L shl (pairingFailures - 1)).coerceAtMost(120_000L)
+                    pairingBackoffUntil = System.currentTimeMillis() + wait
+                    update(
+                        LinkStatus.ERROR,
+                        message = "连接失败：${shortError(e)}，${wait / 1000} 秒后重试"
+                    )
+                    delay(wait)
                 }
             }
         }
@@ -413,7 +426,6 @@ class DeviceLink(
 
     private companion object {
         const val POLL_INTERVAL = 3_000L
-        const val MAX_BACKOFF = 30_000L
         const val TICKET_RENEW_MARGIN = 10_000L
         const val HEARTBEAT_INTERVAL = 30_000L
         const val RECONNECT_DELAY = 5_000L

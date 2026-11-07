@@ -1,6 +1,7 @@
 package com.kidslock.tv.ui
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.kidslock.tv.core.AppGraph
 import com.kidslock.tv.core.AuditLog
 import com.kidslock.tv.core.Children
+import com.kidslock.tv.core.FeedbackKind
 import com.kidslock.tv.core.LockPhase
 import com.kidslock.tv.session.PinResult
 import com.kidslock.tv.service.LockAccessibilityService
@@ -51,6 +55,7 @@ import com.kidslock.tv.ui.screens.QuizScreen
 import com.kidslock.tv.ui.screens.TodayEndScreen
 import com.kidslock.tv.ui.theme.KidsLockColors
 import com.kidslock.tv.ui.theme.KidsLockTheme
+import kotlinx.coroutines.delay
 
 /**
  * 唯一的锁屏界面（S0/S1/S2/S4/S5）。
@@ -69,6 +74,21 @@ class LockActivity : ComponentActivity() {
     private var usageGranted by mutableStateOf(false)
     private var accessibilityGranted by mutableStateOf(false)
     private var deviceAdminActive by mutableStateOf(false)
+    private var deviceOwnerActive by mutableStateOf(false)
+
+    /** 「逐项引导」是否进行中：从系统设置页返回后结束引导。 */
+    private var guideActive = false
+
+    /** 手动刷新配对码的剩余冷却秒数，避免连点把服务端打成限流。 */
+    private var refreshCooldown by mutableStateOf(0)
+
+    /** 答题页当前选中的选项下标，由 dispatchKeyEvent 维护。 */
+    private val quizSelectedState = mutableIntStateOf(0)
+    private var quizSelected: Int
+        get() = quizSelectedState.intValue
+        set(value) {
+            quizSelectedState.intValue = value
+        }
 
     private val menuHandler = Handler(Looper.getMainLooper())
     private val menuLongPress = Runnable { openParentGate(null) }
@@ -90,6 +110,22 @@ class LockActivity : ComponentActivity() {
                 LockContent()
             }
         }
+        window.decorView.post { requestComposeFocus() }
+    }
+
+    /**
+     * 让 ComposeView 拿到 Android 视图焦点。
+     *
+     * 冷启动/从别的应用切回来时，窗口有焦点但 ComposeView 没有视图焦点，
+     * 第一次按键会被用来抢焦点，表现为「按 OK 没反应」「看不到橙色选中框」。
+     */
+    private fun requestComposeFocus() {
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+        if (content.childCount == 0) return
+        val child = content.getChildAt(0)
+        if (!child.hasFocus()) {
+            child.requestFocus()
+        }
     }
 
     override fun onResume() {
@@ -97,10 +133,24 @@ class LockActivity : ComponentActivity() {
         AppGraph.lockActivityVisible = true
         AppGraph.clearReassertSuppression()
         refreshPermissions()
+        syncLockTask(AppGraph.session.ui.value.phase)
+        refreshCooldown = (AppGraph.config.pairingRotateRemainMillis() / 1000).toInt()
+        if (guideActive) resumeGuide()
         pairingCode = AppGraph.config.currentPairingCode()
+        window.decorView.post { requestComposeFocus() }
         if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) {
             finish()
         }
+    }
+
+    /**
+     * 窗口每次真正拿到焦点时都补一次视图焦点。
+     * 从系统设置、系统面板、其他应用回来时，窗口焦点回来了但 ComposeView 不一定有，
+     * 第一次按键会被用来抢焦点，表现为「按 OK 没反应」。
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.post { requestComposeFocus() }
     }
 
     override fun onPause() {
@@ -125,6 +175,7 @@ class LockActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (handleQuizKey(event)) return true
         when (event.keyCode) {
             KeyEvent.KEYCODE_MENU -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -149,6 +200,48 @@ class LockActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * 答题页的方向键与 OK 键直接在 Activity 层处理。
+     *
+     * 这台电视上 Compose 的可聚焦节点在冷启动、切回前台后经常拿不到焦点
+     * （首次按键只用来抢焦点），表现为「按了方向键选中框不动」「按 OK 有时没反应」。
+     * 电视应用的通行做法是把按键收在 Activity 里自己维护选中下标，
+     * 不依赖视图焦点，行为确定。
+     */
+    private fun handleQuizKey(event: KeyEvent): Boolean {
+        val ui = AppGraph.session.ui.value
+        if (ui.phase != LockPhase.LOCKED) return false
+        if (parentGate || parentPanel) return false
+        if (ui.feedback != FeedbackKind.NONE) return false
+        val optionCount = ui.question?.options?.size ?: 0
+        if (optionCount == 0) return false
+
+        val isDpad = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER -> true
+            else -> false
+        }
+        if (!isDpad) return false
+        // 只响应对按下抬起中的抬起事件，避免长按连续触发。
+        if (event.action != KeyEvent.ACTION_UP) return true
+
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (quizSelected % 2 == 1) quizSelected -= 1
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (quizSelected % 2 == 0 && quizSelected + 1 < optionCount) {
+                quizSelected += 1
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> if (quizSelected - 2 >= 0) quizSelected -= 2
+            KeyEvent.KEYCODE_DPAD_DOWN -> if (quizSelected + 2 < optionCount) quizSelected += 2
+            else -> AppGraph.session.answer(quizSelected)
+        }
+        // 个别电视在「只换了内容」时不会主动出帧，画面会停在上一帧（状态已变但看不到）。
+        // 这里显式请求一次整窗重绘，保证选中框跟着按键走。
+        window.decorView.invalidate()
+        return true
+    }
+
     @Composable
     private fun LockContent() {
         val ui by AppGraph.session.ui.collectAsState()
@@ -160,12 +253,26 @@ class LockActivity : ComponentActivity() {
         }
 
         LaunchedEffect(ui.phase) {
+            syncLockTask(ui.phase)
             if (ui.phase == LockPhase.UNLOCKED) {
                 parentGate = false
                 parentPanel = false
                 pendingChildId = null
                 finish()
             }
+        }
+
+        // 冷却倒计时：每次变更后延迟 1 秒自减，归零即自动停止。
+        LaunchedEffect(refreshCooldown) {
+            if (refreshCooldown > 0) {
+                delay(1000)
+                refreshCooldown -= 1
+            }
+        }
+
+        // 换题后选中框回到 A：避免下标越界，也避免停在上一题的位置。
+        LaunchedEffect(ui.question?.id) {
+            quizSelected = 0
         }
 
         Box(
@@ -182,18 +289,24 @@ class LockActivity : ComponentActivity() {
                     usageGranted = usageGranted,
                     accessibilityGranted = accessibilityGranted,
                     deviceAdminActive = deviceAdminActive,
+                    deviceOwnerActive = deviceOwnerActive,
                     onOpenOverlaySettings = { openOverlaySettings() },
                     onOpenUsageSettings = { openUsageSettings() },
                     onOpenAccessibilitySettings = { openAccessibilitySettings() },
                     onActivateDeviceAdmin = { activateDeviceAdmin() },
+                    onStartPermissionGuide = { startPermissionGuide() },
                     onRefreshCode = {
-                        if (AppGraph.api.isConfigured()) {
-                            AppGraph.link.refreshTicket()
-                        } else {
-                            pairingCode = AppGraph.config.rotatePairingCode()
+                        if (refreshCooldown <= 0) {
+                            refreshCooldown = 60
+                            if (AppGraph.api.isConfigured()) {
+                                AppGraph.link.refreshTicket()
+                            } else {
+                                pairingCode = AppGraph.config.rotatePairingCode()
+                            }
                         }
                     },
-                    onConfigureServer = { value -> AppGraph.link.applyServerUrl(value) }
+                    onConfigureServer = { value -> AppGraph.link.applyServerUrl(value) },
+                    refreshCooldownSeconds = refreshCooldown
                 )
 
                 LockPhase.CHILD_SELECT -> ChildSelectScreen(
@@ -205,6 +318,7 @@ class LockActivity : ComponentActivity() {
                 LockPhase.LOCKED -> QuizScreen(
                     ui = ui,
                     showExplanation = AppGraph.config.explanationEnabled,
+                    selectedState = quizSelectedState,
                     onAnswer = { index -> AppGraph.session.answer(index) },
                     onDismissWrong = { AppGraph.session.dismissWrongFeedback() }
                 )
@@ -358,6 +472,37 @@ class LockActivity : ComponentActivity() {
         usageGranted = mode == AppOpsManager.MODE_ALLOWED
         accessibilityGranted = LockAccessibilityService.isEnabled(this)
         deviceAdminActive = LockDeviceAdmin.isActive(this)
+        deviceOwnerActive = LockDeviceAdmin.isDeviceOwner(this)
+        if (deviceOwnerActive) {
+            // 只有 DO 才能静默进入 kiosk；普通安装下这一步是空操作。
+            LockDeviceAdmin.enableKiosk(this)
+        }
+    }
+
+    /**
+     * 逐项引导：只剩无障碍这一项（设备管理员在本机型被 ROM 屏蔽，降级为可选）。
+     * 悬浮窗与使用情况访问属于增强项，缺少时自动降级，不打断家长。
+     */
+    private fun startPermissionGuide() {
+        guideActive = !accessibilityGranted
+        if (guideActive) openAccessibilitySettings()
+    }
+
+    /** 从系统设置页返回：无论是否开启都结束引导，避免把用户困在循环里。 */
+    private fun resumeGuide() {
+        guideActive = false
+    }
+
+    /** DO 模式下由系统强制 kiosk：HOME/BACK 直接被拦，不依赖无障碍。 */
+    private fun syncLockTask(phase: LockPhase) {
+        if (!deviceOwnerActive) return
+        val manager = getSystemService(ActivityManager::class.java) ?: return
+        val pinned = manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+        val shouldPin = phase != LockPhase.UNLOCKED
+        if (shouldPin == pinned) return
+        runCatching {
+            if (shouldPin) startLockTask() else stopLockTask()
+        }
     }
 
     private fun isOnline(): Boolean {

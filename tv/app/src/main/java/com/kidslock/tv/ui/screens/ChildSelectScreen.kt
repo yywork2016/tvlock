@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kidslock.tv.core.ChildProfile
+import com.kidslock.tv.core.gradeLabel
 import com.kidslock.tv.ui.components.FocusableSurface
 import com.kidslock.tv.ui.theme.KidsLockColors
 import kotlinx.coroutines.delay
@@ -92,7 +93,7 @@ fun ChildSelectScreen(
                             color = KidsLockColors.text
                         )
                         Text(
-                            text = "${child.grade} 年级",
+                            text = gradeLabel(child.grade),
                             fontSize = 15.sp,
                             color = KidsLockColors.muted
                         )

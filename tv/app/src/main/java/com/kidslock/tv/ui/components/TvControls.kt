@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -50,6 +51,7 @@ fun FocusableSurface(
     var focused by remember { mutableStateOf(false) }
     val requester = focusRequester ?: remember { FocusRequester() }
     val targetFill = fillColor ?: if (focused) KidsLockColors.surfaceAlt else KidsLockColors.surface
+    val shape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = modifier
@@ -70,17 +72,29 @@ fun FocusableSurface(
                 }
             }
             .focusable(enabled)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(targetFill)
-            .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (focused) KidsLockColors.focus else KidsLockColors.line,
-                shape = RoundedCornerShape(16.dp)
+            .border(1.dp, KidsLockColors.line, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().padding(contentPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+
+        // 焦点框单独做成一班子节点：获得/失去焦点时增删这一层会触发布局与重绘。
+        // 只改 border 的宽度/颜色属于纯绘制变更，个别电视上会漏掉首帧刷新，
+        // 表现为「有焦点但看不到橙色选中框」。
+        if (focused) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(3.dp, KidsLockColors.focus, shape)
             )
-            .padding(contentPadding),
-        contentAlignment = Alignment.Center,
-        content = content
-    )
+        }
+    }
 }
 
 @Composable

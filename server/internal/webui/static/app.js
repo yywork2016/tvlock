@@ -6,7 +6,15 @@ const USER_KEY = 'kidslock.admin.user';
 const LAYOUT_KEY = 'kidslock.admin.layout.v3';
 const PAGE_SIZE = 20;
 
-const SUBJECT_LABELS = { math: '数学', pinyin: '拼音', english: '英语', poetry: '古诗' };
+const SUBJECT_LABELS = {
+  math: '数学', pinyin: '拼音', english: '英语', poetry: '古诗',
+  chinese: '语文', physics: '物理', ethics: '道德与法治',
+  history: '历史', geography: '地理', biology: '生物',
+};
+const GRADE_LABELS = {
+  0: '幼儿', 1: '一年级', 2: '二年级', 3: '三年级', 4: '四年级',
+  5: '五年级', 6: '六年级', 7: '初一', 8: '初二（八上）', 9: '初三',
+};
 const DIFFICULTY_LABELS = { easy: '简单', normal: '普通', hard: '较难' };
 const ACTOR_LABELS = { admin: '运营', parent: '家长', device: '设备' };
 const ORDER_STATUS = {
@@ -487,7 +495,7 @@ async function loadQuestions(page = 1) {
     state.questionCache = new Map(rows.map((q) => [q.id, q]));
     $('#questionsBody').innerHTML = rows.length ? rows.map((q) => `<tr>
       <td><div class="cell-main"><strong class="stem-cell" title="${esc(q.stem)}">${esc(q.stem)}</strong><small>${esc(shortId(q.id))}</small></div></td>
-      <td>${esc(SUBJECT_LABELS[q.subject] || q.subject)} · ${esc(q.grade)} 年级</td>
+      <td>${esc(SUBJECT_LABELS[q.subject] || q.subject)} · ${esc(GRADE_LABELS[q.grade] || (q.grade + ' 年级'))}</td>
       <td>${badge(DIFFICULTY_LABELS[q.difficulty] || '未设置', 'muted')}</td>
       <td>${badge(q.status === 'active' ? '启用' : '停用', q.status === 'active' ? 'ok' : 'muted')}</td>
       <td><span class="badge badge--muted">${esc(q.source === 'builtin' ? '内置' : q.source || 'admin')}</span></td>

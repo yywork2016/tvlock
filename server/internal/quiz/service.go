@@ -61,18 +61,16 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		}
 	}
 
-	// 优先级 3/4：年级 ∩ 科目 ∩ 难度候选集。
-	candidates, err := s.st.InScopeQuestions(child.Grade, cfg.Subjects, familyID)
-	if err != nil {
-		return nil, err
-	}
-	if len(candidates) == 0 {
-		// 当前年级题量不足时按年级降级，避免锁屏空转。
-		for grade := child.Grade - 1; grade >= 1 && len(candidates) == 0; grade-- {
-			candidates, err = s.st.InScopeQuestions(grade, cfg.Subjects, familyID)
-			if err != nil {
-				return nil, err
-			}
+	// 优先级 3/4：年级 ∩ 科目 ∩ 难度候选集；本年级无题时按 scopeGrades 降级。
+	var candidates []store.Question
+	var err error
+	for _, grade := range scopeGrades(child.Grade) {
+		candidates, err = s.st.InScopeQuestions(grade, cfg.Subjects, familyID)
+		if err != nil {
+			return nil, err
+		}
+		if len(candidates) > 0 {
+			break
 		}
 	}
 	candidates = filterDifficulty(candidates, cfg.Difficulty)
@@ -93,6 +91,45 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		pool = candidates
 	}
 	return shuffle(&pool[rand.Intn(len(pool))]), nil
+}
+
+// scopeGrades 给出出题时的年级检索顺序：本年级优先，无题时逐级降级，避免锁屏空转。
+//
+// 年级体系：0 幼儿 / 1-6 小学 / 7 初一 / 8 初二 / 9 初三。目前内置题库只有
+// 八上（grade=8），七上、九上题库尚未补齐。旧版把初中统一记作「初中 = 7」，
+// 若不特殊处理，这些档案升级后会被当成初一、直接掉到小学题。因此初中段
+// 在本年级无题时先复用初中题库（8 优先，其次 7、9），再降级到小学。
+func scopeGrades(grade int) []int {
+	grades := []int{grade}
+	if grade >= 7 && grade <= 9 {
+		for _, g := range []int{8, 7, 9} {
+			if g != grade {
+				grades = append(grades, g)
+			}
+		}
+	}
+	for g := minInt(grade-1, 6); g >= 1; g-- {
+		if !containsInt(grades, g) {
+			grades = append(grades, g)
+		}
+	}
+	return grades
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func containsInt(values []int, target int) bool {
+	for _, v := range values {
+		if v == target {
+			return true
+		}
+	}
+	return false
 }
 
 // filterDifficulty 让家长设置的 easy/normal/hard 真正作用在服务端出题上。
