@@ -14,6 +14,9 @@ captures/
 .screenshots/
 .trae-html-share-packages/
 
+# 项目记忆含部署凭据，绝不入库
+project_memory.md
+
 # 三端联调临时产物（SQL 与脚本保留，截图/日志/报告不入库）
 tools/e2e/out/*.png
 tools/e2e/out/*.txt
