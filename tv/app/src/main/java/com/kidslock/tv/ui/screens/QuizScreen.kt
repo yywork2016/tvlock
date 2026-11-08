@@ -92,6 +92,9 @@ fun QuizScreen(
                     Text(
                         text = question.stem,
                         fontSize = 32.sp,
+                        // 小米电视的 CJK 字体 ascent/descent 度量很紧，默认行距在长题干换行时
+                        // 第二行几乎贴着第一行，必须显式给行高（约 1.45 倍）。
+                        lineHeight = 46.sp,
                         fontWeight = FontWeight.Bold,
                         color = KidsLockColors.text
                     )
@@ -199,6 +202,7 @@ private fun OptionCard(
         Text(
             text = text,
             fontSize = 20.sp,
+            lineHeight = 28.sp,
             color = KidsLockColors.text,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
         )
@@ -304,6 +308,7 @@ private fun WrongFeedback(
         Text(
             text = "正确答案：$correctText",
             fontSize = 24.sp,
+            lineHeight = 34.sp,
             fontWeight = FontWeight.SemiBold,
             color = KidsLockColors.text
         )
@@ -313,6 +318,7 @@ private fun WrongFeedback(
             Text(
                 text = explanation,
                 fontSize = 16.sp,
+                lineHeight = 26.sp,
                 color = KidsLockColors.muted
             )
         }
