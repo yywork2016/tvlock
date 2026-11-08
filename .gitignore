@@ -35,3 +35,10 @@ Thumbs.db
 
 # WorkBuddy 应用卡（含本机绝对路径，不入库）
 *.genie
+
+# iOS 生成物（工程由 xcodegen 生成，构建产物在 Mac 上产生）
+ios/build/
+ios/ParentApp.xcodeproj/
+ios/ParentApp.xcworkspace/
+ios/DerivedData/
+.DS_Store
