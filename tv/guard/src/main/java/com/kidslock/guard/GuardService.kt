@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -26,6 +28,10 @@ class GuardService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            // 待机期间照常拉活主应用：主应用只保留服务、不显示界面
+            // （LockOverlayService 在熄屏时不覆盖锁屏页），这样它能活到系统
+            // suspend，唤醒瞬间动态注册的 SCREEN_ON 就能立刻把答题页恢复出来。
+            // 若「待机不拉活」，主应用已退出，唤醒后只能等闹钟兜底（实测 60 秒）。
             GuardReceiver.wakeMainApp(this@GuardService)
             // 小米电视会周期性撤销无障碍授权（enabled_accessibility_services 变 null），
             // 撤销后锁屏无法监听前台应用、打视频 App 不会自动弹题。守护包有
@@ -74,6 +80,50 @@ class GuardService : Service() {
     override fun onCreate() {
         super.onCreate()
         startInForeground()
+        // 动态注册（服务存活时比静态广播更及时）。
+        // 遥控器关电视 = STR 待机，小米会在熄屏后 1~2 秒 force-stop 后台应用，
+        // 包一旦置为 stopped 就连开机/唤醒广播都收不到。主动退出可保住
+        // stopped=false，让下一次唤醒的 SCREEN_ON 静态广播把守护重新拉起。
+        runCatching {
+            registerReceiver(
+                screenReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                }
+            )
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    // 唤醒即拉活主应用，不等 15 秒周期。
+                    GuardReceiver.wakeMainApp(this@GuardService)
+                    GuardReceiver.scheduleNextAlarm(this@GuardService)
+                }
+
+                Intent.ACTION_SCREEN_OFF -> standbyExit()
+            }
+        }
+    }
+
+    /** 熄屏后主动退出，避免被系统 force-stop 置为 stopped state。 */
+    private fun standbyExit() {
+        // 必须在独立线程里做延时退出：stopSelf() 会触发 onDestroy，那里会
+        // handler.removeCallbacksAndMessages(null)，用 Handler 排的退出动作会被清掉，
+        // 进程只退化成 cached 仍被 force-stop（2026-11-08 实测 stopped=true 复发）。
+        handler.postDelayed({
+            val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (power?.isInteractive == true) return@postDelayed
+            runCatching { stopForeground(true) }
+            stopSelf()
+            Thread {
+                Thread.sleep(200L)
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }.start()
+        }, STANDBY_EXIT_DELAY_MILLIS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,6 +137,7 @@ class GuardService : Service() {
     override fun onDestroy() {
         running = false
         handler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(screenReceiver) }
         super.onDestroy()
     }
 
@@ -122,6 +173,8 @@ class GuardService : Service() {
         const val NOTIFICATION_ID = 1
         const val INTERVAL_MILLIS = 15_000L
         const val FIRST_TICK_DELAY_MILLIS = 1_000L
+        /** 熄屏后多久主动退出（实测小米在熄屏后约 1.6 秒 force-stop）。 */
+        const val STANDBY_EXIT_DELAY_MILLIS = 400L
 
         /** 主应用的无障碍服务组件名，必须与 AndroidManifest 声明一致。 */
         const val A11Y_COMPONENT =

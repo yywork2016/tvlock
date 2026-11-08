@@ -51,6 +51,8 @@ class LockOverlayService : Service() {
         const val EXTRA_FROM_BOOT = "from_boot"
 
         private const val TICK_INTERVAL_MILLIS = 500L
+        /** 熄屏后多久主动退出：实测小米在熄屏后 1.6 秒 force-stop，留出落盘余量。 */
+        private const val STANDBY_EXIT_DELAY_MILLIS = 400L
         private const val REASSERT_THROTTLE_MILLIS = 2000L
         private const val BLOCKER_FALLBACK_MILLIS = 3000L
         private const val USAGE_POLL_EVERY_TICKS = 4
@@ -113,6 +115,7 @@ class LockOverlayService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false
                     AppGraph.session.setScreenOn(false)
+                    scheduleStandbyExit()
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
@@ -173,10 +176,39 @@ class LockOverlayService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * 遥控器关电视 = STR 待机，不是重启。小米在熄屏后 1~2 秒会 force-stop
+     * 仍在后台的应用（实测 am_kill: stop ... from pid 561），包被置为
+     * stopped state——此后开机/唤醒广播一律不会投递，电视就再也起不来。
+     *
+     * 对策：熄屏后主动退出进程。正常退出不会置 stopped，守护包的
+     * SCREEN_ON 静态广播（targetSdk 25 才能静态收隐式广播）才能在下次
+     * 唤醒时把应用重新拉起来。期间若已唤醒则取消退出。
+     */
+    private fun scheduleStandbyExit() {
+        mainHandler.postDelayed({
+            if (screenOn) return@postDelayed
+            runCatching {
+                stopForeground(true)
+                stopSelf()
+                if (AppGraph.service === this) AppGraph.service = null
+            }
+            // 用独立线程退出：stopSelf() 触发的 onDestroy 会清空 mainHandler，
+            // 用 Handler 排的动作会被一起取消，进程只退化成 cached 仍被 force-stop。
+            Thread {
+                Thread.sleep(200L)
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }.start()
+        }, STANDBY_EXIT_DELAY_MILLIS)
+    }
+
     /** 供 Activity 在 HOME/息屏/失焦时请求尽快重新覆盖。 */
     fun requestReassert(reason: String, delayMillis: Long = 0L) {
         if (AppGraph.session.ui.value.phase != LockPhase.UNLOCKED) recordCoverageLatency()
         mainHandler.postDelayed({
+            // 熄屏（待机）期间绝不拉起锁屏页：待机时本应用会主动退出以保持
+            // stopped=false，这里再把 Activity 拉起来只会被系统 force-stop。
+            if (!screenOn) return@postDelayed
             if (AppGraph.isReassertSuppressed()) return@postDelayed
             if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return@postDelayed
             pendingAttemptAt = SystemClock.elapsedRealtime()
@@ -185,6 +217,17 @@ class LockOverlayService : Service() {
     }
 
     private fun syncSurfaces() {
+        // 熄屏（待机）期间只清理悬浮窗，不拉起锁屏页：这里拉起 Activity 会让
+        // 系统认为应用仍在前台活跃，进而被小米清理器 force-stop（包被置为
+        // stopped 后，唤醒广播全部失效）。界面留给系统黑屏，唤醒时由
+        // 动态注册的 SCREEN_ON 立刻重新覆盖。
+        if (!screenOn) {
+            removeChip()
+            removeBlocker()
+            pendingAttemptAt = 0L
+            coverageStartAt = 0L
+            return
+        }
         val ui = AppGraph.session.ui.value
         if (ui.phase == LockPhase.UNLOCKED) {
             removeBlocker()

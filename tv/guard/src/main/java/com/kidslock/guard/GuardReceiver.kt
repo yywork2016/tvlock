@@ -26,11 +26,33 @@ class GuardReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, ACTION_TICK -> {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            ACTION_TICK,
+            QUICKBOOT_POWERON,
+            HTC_QUICKBOOT_POWERON -> {
                 // 前台服务为主通道（进程不被缓存冻结，循环发拉活广播）；
                 // 闹钟兜底续期，服务意外被杀时下次闹钟会重新拉起服务。
                 GuardService.start(context)
                 scheduleNextAlarm(context)
+            }
+
+            // 待机唤醒。电视遥控器关机是 STR 待机（不是重启），
+            // 系统不发 BOOT_COMPLETED，只发下面这些屏幕/私有广播。
+            // 收到后立刻拉活主应用，不等下一个 15 秒 tick。
+            Intent.ACTION_SCREEN_ON,
+            Intent.ACTION_USER_PRESENT,
+            STR_BOOT_COMPLETED,
+            MITV_BOOT_COMPLETED,
+            PATCHWALL_START_COMPLETED -> {
+                GuardService.start(context)
+                wakeMainApp(context)
+                scheduleNextAlarm(context)
+            }
+
+            Intent.ACTION_SCREEN_OFF -> {
+                // 熄屏不清除任何东西：小米的关机清理会在这之后 force-stop 我们，
+                // 主动退出也来不及（实测清理发生在 power_sleep_requested 前 34ms）。
             }
         }
     }
@@ -42,8 +64,22 @@ class GuardReceiver : BroadcastReceiver() {
         const val MAIN_RECEIVER = "com.kidslock.tv.service.KeepAliveReceiver"
         const val REQUEST_CODE = 1001
 
-        /** 前台服务主周期 15 秒；闹钟兜底周期放宽到 60 秒。 */
-        const val BACKUP_INTERVAL_MILLIS = 60_000L
+        /** 小米电视快速开机 / STR 待机恢复 / 桌面启动完成。 */
+        const val QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
+        const val HTC_QUICKBOOT_POWERON = "com.htc.intent.action.QUICKBOOT_POWERON"
+        const val STR_BOOT_COMPLETED = "mitv.action.STR_BOOT_COMPLETED"
+        const val MITV_BOOT_COMPLETED = "mitv.intent.action.BOOT_COMPLETED"
+        const val PATCHWALL_START_COMPLETED = "com.mitv.tvhome.action.PATCHWALL_START_COMPLETED"
+
+        /** 前台服务主周期 15 秒；闹钟兜底 5 秒。
+         *
+         * 闹钟刻意压到 5 秒：遥控器关电视是 STR 待机，熄屏后会被系统清理，
+         * 之后唤醒时 SCREEN_ON 静态广播并不可靠（实测有时 115ms 内送达、
+         * 有时完全收不到，只能等兜底闹钟）。5 秒能保证「关掉再打开」
+         * 这类快速开关也有机会把服务拉起来，唤醒体验接近即时。
+         * 电视待机时 CPU 每 5 秒唤醒约百毫秒，功耗增量可忽略。
+         */
+        const val BACKUP_INTERVAL_MILLIS = 5_000L
 
         /**
          * 拉活主应用。进程存活时这条广播是幂等空操作（服务已在运行），

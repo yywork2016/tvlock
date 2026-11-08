@@ -179,3 +179,67 @@ adb shell pm grant com.kidslock.guard android.permission.WRITE_SECURE_SETTINGS
 
 实测：`settings put secure enabled_accessibility_services ''` + `accessibility_enabled 0`
 → 22 秒后自动恢复为 `com.kidslock.tv/.../LockAccessibilityService`，enabled=1。
+
+## 十、遥控器关机后再开机，应用不启动（2026-11-08，0.3.0 修复）
+
+### 现象
+孩子按遥控器关电视，过一会儿再打开，屏幕上直接是桌面/视频，锁屏答题页不再出现；
+家长端设备状态也停在离线。
+
+### 根因链（events 日志实证）
+1. **遥控器关机 = STR 待机，不是重启**：`init.svc.system_suspend=running`，
+   `uptime` 连续、`getprop sys.boot_completed=1`，开机时不会发 BOOT_COMPLETED。
+2. **熄屏后 1.6 秒，系统 force-stop 所有运行中的第三方应用**：
+   ```
+   23:08:59.396  power_screen_broadcast_send（熄屏）
+   23:09:01.048  am_kill: stop com.kidslock.guard due to from pid 561
+   23:09:01.067  am_kill: stop com.kidslock.tv    due to from pid 561
+   ```
+   同批被清的还有小米自家的 `com.xiaomi.mitv.smartpanel`，是关机清理而非针对我们。
+3. **force-stop 的三重后果**：包被置 `stopped=true`、无障碍授权被清成 `null`、
+   闹钟/Job 全部取消（实测 `settings put ...LockAccessibilityService` → force-stop → `null`）。
+4. **`stopped=true` 的应用收不到任何广播**，唤醒时系统发的 `SCREEN_ON`、
+   `USER_PRESENT`、小米私有 `mitv.action.STR_BOOT_COMPLETED` 全部不投递。
+   实测即使把守护包 targetSdk 降到 25（本可静态注册隐式广播），唤醒后依然
+   `am_proc_start` 为空 —— 唯一被拉起的是系统应用 `smartpanel`（uid 1000）。
+
+### 验证过的死路
+- 静态注册 SCREEN_ON / STR_BOOT_COMPLETED：`stopped=true` 时一律不投递。
+- Doze 白名单、standby bucket EXEMPTED、设备管理员激活：对关机清理无效。
+- 无 root（`ro.build.type=user`，无 su），改不了 `mitv.service` 的自启动白名单。
+- 「熄屏前主动退出」不可行：清理发生在熄屏广播前 34ms（`from pid 30247` 那次）。
+
+### 解法：待机让路 —— 主动退出，保住 `stopped=false`
+关键洞察：force-stop 只发生在**熄屏后约 1.6 秒的那个窗口**里；只要窗口内让进程
+自己消失，包就不会进入 stopped，之后的唤醒广播才有效。
+
+- `LockOverlayService` 与 `GuardService` 收到 `SCREEN_OFF` 后 400ms
+  `stopForeground + stopSelf`，再用**独立线程**延时 `killProcess`。
+  （必须独立线程：`stopSelf()` 触发的 `onDestroy` 里 `handler.removeCallbacks(null)`
+  会把 Handler 排的退出动作一起清掉，进程只退化成 cached 仍被 force-stop；
+  这是第一版失败的原因，实测 `stopped=true` 复发。）
+- **熄屏期间不拉起锁屏页**：`syncSurfaces()` / `requestReassert()` 判断 `screenOn`，
+  只清悬浮窗不覆盖界面。否则应用被当成活跃前台应用，清理器照样下手。
+- 守护包闹钟兜底周期 60s → **5s**，熄屏后能把主应用重新拉成「只有服务、无界面」，
+  一直活到系统 suspend；唤醒时动态注册的 SCREEN_ON 立刻覆盖答题页。
+- 守护包 targetSdk 降到 25，静态注册 SCREEN_ON / SCREEN_OFF / USER_PRESENT /
+  `mitv.action.STR_BOOT_COMPLETED` / `PATCHWALL_START_COMPLETED`（双保险）。
+
+### 实证（0.3.0 / guard 1.2.0，小米电视 192.168.1.100）
+```
+23:12:13.411  power_screen_broadcast_send（熄屏）
+23:12:14.417  am_proc_died guard   ← 主动退出，不是 am_kill
+23:12:14.560  am_proc_died tv
+23:12:15      stopped_tv=false  stopped_guard=false   ← 关键
+23:13:49.582  screen_toggled: 1（唤醒）
+23:13:49.697  am_proc_start guard（115ms，SCREEN_ON 静态广播生效）
+```
+最终验收：待机 20 秒 → 唤醒，**第一次检查（<500ms）LockActivity 已在前台**，
+主应用进程号未变（16013，无重启），无障碍授权保留，设备管理员在位。
+另测待机 45 秒同样恢复。
+
+### 注意
+- 待机期间主应用以「无界面服务」形式存活，心跳继续，家长端不会误判离线。
+- 闹钟压到 5 秒会让待机功耗略增（CPU 每 5 秒唤醒约百毫秒）。
+- 若彻底断电重启：`stopped=false` 时 BOOT_COMPLETED 正常投递，链路不受影响。
+- 重装 APK 仍须跑 `tools/provision-tv.ps1`（重授无障碍 + 设备管理员 + 启动守护）。
