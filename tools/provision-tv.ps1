@@ -148,8 +148,10 @@ if ($enabledA11y -match [regex]::Escape($package)) {
     Write-Warn "系统未接受无障碍设置（部分 ROM 需手动开启）"
 }
 
-Write-Step "激活设备管理员（可选，失败不影响锁定）"
+Write-Step "激活设备管理员（防卸载 + 防小米系统清理器强制停止，失败会复发「答对后不再拉起」）"
 # 部分 ROM（如小米电视）会返回 Success 但实际未写入，所以一律以 dumpsys 为准。
+# 2026-11-08 实证：未激活设备管理员时，小米会在应用失去最后一个可见 Activity 后
+# force-stop 整个进程（am_kill: stop ... due to from pid 561），看门狗/心跳/悬浮窗全部失效。
 & $adbExe -s $target shell dpm set-active-admin $adminComponent 2>&1 | Out-Null
 $adminDump = ((& $adbExe -s $target shell dumpsys device_policy) | Out-String)
 $adminActive = $adminDump -match [regex]::Escape($package)

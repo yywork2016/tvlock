@@ -52,3 +52,43 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb -s 192.168.1.100:5555 shell "settings put --user 0 secure enabled_accessibility_services com.kidslock.tv/com.kidslock.tv.service.LockAccessibilityService; settings put --user 0 secure accessibility_enabled 1; settings get secure enabled_accessibility_services"
 & $adb -s 192.168.1.100:5555 shell "logcat -b crash -d" | Select-String "kidslock|AccessibilityFragment"
 ```
+
+## 六、小米电视「强制停止」保活问题（2026-11-08 实证）
+
+### 现象
+应用答对解锁进入观看期后，答题页不再自动拉起；家长端显示设备离线；
+桌面点图标显示「正在打开」卡住。
+
+### 根因（events 日志实证）
+```
+20:05:14.409  wm_finish_activity  LockActivity（app-request，解锁后正常 finish）
+20:05:14.443  input_focus  Focus leaving → NO_WINDOW
+20:05:14.486  am_kill  [.., com.kidslock.tv, .., stop com.kidslock.tv due to from pid 561]
+```
+- `stop ... due to from pid 561` = system_server 显式 force-stop，**不是**低内存回收
+  （后者表现为 `kill background`）。
+- force-stop 会连带取消 AlarmManager 闹钟与广播，WatchdogReceiver/心跳/悬浮窗全部失效，
+  因此倒计时归零后无人拉起答题，设备离线。
+- 当日同类事件：16:26 / 16:37 / 16:39 / 16:40 / 16:41 / 18:54 / 20:05，全天反复。
+- 小米的系统清理器（com.xiaomi.mitv.tvmanager）会在应用失去最后一个可见 Activity 后
+  force-stop 没有「自启动」白名单的应用；无 root 无法写其白名单。
+
+### 修复：激活设备管理员（2026-11-08 已生效）
+小米清理器跳过设备管理员应用。ADB 一条命令激活（无需用户确认）：
+```
+adb -s 192.168.1.100:5555 shell dpm set-active-admin com.kidslock.tv/com.kidslock.tv.service.LockDeviceAdmin
+```
+验证：`dumpsys device_policy` 出现 `Enabled Device Admins ... 7: com.kidslock.tv`。
+
+### 修复后端到端验证（临时解锁 1 分钟复现）
+```
+20:20:31  wm_finish_activity  LockActivity（解锁，答题页退出）
+20:20:00→20:21:31  进程全程存活（pid 14905 不变）
+20:21:31  wm_on_top_resumed_gained  LockActivity  ← 倒计时归零自动重新拉起 ✅
+```
+期间无 am_kill、无离线。
+
+### 注意
+- 重新安装 APK 会清掉设备管理员激活状态，重装后需重新执行 `dpm set-active-admin`。
+- 已并入 `tools/provision-tv.ps1` 应一并带上该命令。
+- 无障碍授权被清时仍按第五节命令恢复；恢复后 1 分钟内心跳会把 health.accessibility=true 上报。
