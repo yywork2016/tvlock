@@ -37,6 +37,20 @@
       <view class="small">配置版本 v{{summary.version}} · 保存后下一轮锁屏生效</view>
     </view>
 
+    <view wx:if="{{study}}" class="card card--tight">
+      <view class="row row--between">
+        <view class="title">今日学习计划</view>
+        <view class="badge badge--brand">{{studyText.mode}}</view>
+      </view>
+      <view class="divider"></view>
+      <view class="kv"><text class="kv-key">完成组数</text><text class="kv-value">{{studyText.groups}}</text></view>
+      <view class="kv"><text class="kv-key">当前组</text><text class="kv-value">{{studyText.task}}</text></view>
+      <view class="kv"><text class="kv-key">今日答题</text><text class="kv-value">{{studyText.answers}}</text></view>
+      <view class="kv"><text class="kv-key">加练 / 复习</text><text class="kv-value">{{studyText.practice}} · {{studyText.review}}</text></view>
+      <view class="kv"><text class="kv-key">时长奖励</text><text class="kv-value">{{studyText.reward}}</text></view>
+      <view class="small">{{study.date}} · 规则在管理后台「学习计划」设置</view>
+    </view>
+
     <view class="card">
       <view class="title gap-8">启用科目</view>
       <view class="sub gap-16">候选题目集合会即时收窄</view>
@@ -63,6 +77,18 @@
         <view wx:for="{{children}}" wx:key="id" class="tag tag--brand">{{item.name}} · {{item.grade_name}}</view>
         <view wx:if="{{!children.length}}" class="small">还没有孩子档案</view>
       </view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-8">题组（按组出题）</view>
+      <view class="sub gap-16">选定后这台电视只从该组抽题，不再按年级自由选题</view>
+      <picker range="{{groupNames}}" value="{{groupIndex}}" bindchange="onGroupChange">
+        <view class="row row--between">
+          <view class="text strong ellipsis">{{groupNames[groupIndex]}}</view>
+          <text class="list-arrow">›</text>
+        </view>
+      </picker>
+      <view class="small gap-8">{{groupHint}}</view>
     </view>
 
     <view class="card">

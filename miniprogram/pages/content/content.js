@@ -30,6 +30,12 @@ Page({
     children: [],
     customQuestions: [],
     builtinCount: 0,
+    groups: [],
+    groupNames: [],
+    groupIndex: 0,
+    groupHint: '',
+    study: null,
+    studyText: {},
     summary: {},
   },
 
@@ -61,6 +67,48 @@ Page({
       const custom = await store.listQuestions({ source: 'custom', page: 1, page_size: 3 });
       const builtin = await store.listQuestions({ source: 'builtin', page: 1, page_size: 1 });
       const children = session.children || [];
+      // 题组列表失败不应拖垮整页：降级为「自由出题」，用户仍可改其它设置。
+      let groups = [];
+      try {
+        const result = await store.listQuestionGroups({ page: 1, page_size: 100 });
+        groups = result.items || [];
+      } catch (error) {
+        groups = [];
+      }
+      // 学习计划是可选的渐进增强：接口未部署或家庭没有孩子时静默隐藏卡片，
+      // 不能因为一个读接口失败就让整个「内容」页打不开。
+      let study = null;
+      try {
+        if (children.length) {
+          const snapshot = await store.studyToday({
+            child_id: children[0].id,
+            device_id: device ? device.id : '',
+          });
+          study = snapshot.today;
+        }
+      } catch (error) {
+        study = null;
+      }
+      const modeLabels = { free: '自由练习', streak: '连续答对', group: '按组闯关' };
+      const studyText = study ? {
+        mode: modeLabels[study.mode] || study.mode,
+        groups: study.day.groups_done + ' / ' + study.day.groups_target,
+        answers: study.day.questions_answered + ' 题 · 答对 ' + study.day.questions_correct,
+        task: study.current_task
+          ? study.current_task.answered + ' / ' + study.current_task.size + ' 题（需答对 ' + study.current_task.required_correct + '）'
+          : '无进行中任务',
+        practice: study.practice_pending + ' 道' + (study.practice_gate ? ' · 先清池' : ''),
+        review: study.review_due + ' 道',
+        reward: study.reward_ready ? study.reward_minutes + ' 分钟可领' : '暂不可领',
+      } : {};
+      const groupNames = ['不启用（按年级与科目自由出题）'].concat(groups.map(item =>
+        item.name + '（' + (item.item_count || 0) + ' 题）'));
+      let groupIndex = 0;
+      if (config.question_group_id) {
+        const found = groups.findIndex(item => item.id === config.question_group_id);
+        if (found >= 0) groupIndex = found + 1;
+      }
+      const selected = groupIndex > 0 ? groups[groupIndex - 1] : null;
 
       this.setData({
         loading: false,
@@ -100,6 +148,14 @@ Page({
           status_label: item.status === 'active' ? '已启用' : '已停用',
         })),
         builtinCount: builtin.total,
+        study,
+        studyText,
+        groups,
+        groupNames,
+        groupIndex,
+        groupHint: selected
+          ? '每组 ' + (selected.group_size || 5) + ' 题 · 答对 ' + Math.round((selected.pass_ratio || 0.6) * 100) + '% 过关' + (selected.chapter ? ' · ' + selected.chapter : '')
+          : '内置题组按教材章节自动组建，可在此为这台电视指定一组',
         summary: {
           unlock_text: (config.unlock_minutes || 10) + ' 分钟',
           daily_limit_text: limitLabel(config.daily_limit_minutes),
@@ -135,6 +191,23 @@ Page({
     const chips = this.data.difficultyChips.map(item => Object.assign({}, item, { on: item.value === value }));
     this.setData({ difficultyChips: chips });
     await this.saveConfig({ difficulty: value }, '难度已保存');
+  },
+
+  // 选择「不启用」时清空题组 ID，回到按年级/科目自由抽题。
+  // 选择题组时顺带把该组的题量与过关比例同步给设备，供整组下发使用。
+  async onGroupChange(event) {
+    const index = Number(event.detail.value) || 0;
+    const group = index > 0 ? this.data.groups[index - 1] : null;
+    this.setData({ groupIndex: index });
+    if (!group) {
+      await this.saveConfig({ question_group_id: '' }, '已切回自由出题');
+      return;
+    }
+    await this.saveConfig({
+      question_group_id: group.id,
+      group_size: group.group_size || 5,
+      pass_ratio: group.pass_ratio || 0.6,
+    }, '题组已保存');
   },
 
   async saveConfig(patch, successText) {

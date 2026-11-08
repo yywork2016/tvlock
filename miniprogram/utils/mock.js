@@ -182,6 +182,12 @@ function publicDevice(device) {
     state: rawState,
     today_usage: device.today_usage || null,
     children: load().children.slice(),
+    app_version: device.app_version || '0.1.0-m0',
+    android_version: device.android_version || 'Android 9',
+    sdk_int: device.sdk_int || 28,
+    client_id: device.client_id || 'demo-client-' + device.id,
+    created_at: device.created_at || isoAt(-864000),
+    profile: device.profile || { note: device.note || '', health: null, health_at: '' },
   };
 }
 
@@ -232,6 +238,68 @@ function updateConfig(id, patch) {
   device.config = next;
   persist();
   return delay(next);
+}
+
+// 设备管理的演示实现：与服务端接口同形，方便离线走通交互。
+function updateDeviceProfile(id, patch) {
+  const device = findDevice(id);
+  if (!device) return Promise.reject(new Error('设备不存在或已解绑'));
+  const input = patch || {};
+  if (input.name !== undefined) device.name = String(input.name).trim() || '客厅电视';
+  if (input.note !== undefined) device.note = String(input.note).trim();
+  device.profile = Object.assign({}, device.profile || {}, { name: device.name, note: device.note || '' });
+  persist();
+  return delay({ device: publicDevice(device), profile: device.profile });
+}
+
+function deviceHealth(id) {
+  const device = findDevice(id);
+  if (!device) return Promise.reject(new Error('设备不存在或已解绑'));
+  return delay({
+    note: device.note || '',
+    health_at: isoAt(-8),
+    health: {
+      app_version: '0.1.0-m0',
+      permissions: {
+        foreground_service: true,
+        overlay: true,
+        usage_access: true,
+        accessibility: device.online !== false,
+        notifications: true,
+        battery_optimization_exempt: false,
+        device_admin: false,
+      },
+    },
+  });
+}
+
+function deviceUsage(id, days) {
+  const device = findDevice(id);
+  if (!device) return Promise.reject(new Error('设备不存在或已解绑'));
+  const count = Number(days) || 7;
+  const items = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000);
+    const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const seed = (count - i) * 17;
+    items.push({
+      date: key,
+      sessions: i === 0 ? 3 : (i % 3 === 0 ? 2 : 1),
+      watched_seconds: i === 0 ? (device.today_usage ? device.today_usage.watched_seconds : 0) : 600 + seed * 30,
+      offline_sessions: 0,
+    });
+  }
+  return delay(items);
+}
+
+function latestRelease() {
+  return delay({
+    platform: 'tv',
+    latest: { version: '0.1.0-m0', notes: '演示版本', force_update: false, download_url: '' },
+    update_available: false,
+    force_update: false,
+    current_version: '0.1.0-m0',
+  });
 }
 
 function applyCommand(device, type, payload) {
@@ -668,6 +736,10 @@ module.exports = {
   getDevices,
   getDevice,
   unbindDevice,
+  updateDeviceProfile,
+  deviceHealth,
+  deviceUsage,
+  latestRelease,
   getConfig,
   updateConfig,
   sendCommand,

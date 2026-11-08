@@ -16,6 +16,7 @@
         <text class="badge badge--light">{{view.onlineLabel}}</text>
       </view>
       <view class="sub" style="margin-top:12rpx">{{view.brand}} {{view.model}}</view>
+      <view wx:if="{{view.note}}" class="sub" style="margin-top:6rpx">备注：{{view.note}}</view>
       <view class="divider" style="background:rgba(255,255,255,.25)"></view>
       <view class="row row--between">
         <view>
@@ -34,6 +35,75 @@
     <view class="card">
       <view class="row row--between">
         <view>
+          <view class="title">设备信息</view>
+          <view class="small">型号与系统由电视自动上报</view>
+        </view>
+        <view class="section-action" bindtap="openEdit">编辑 ›</view>
+      </view>
+      <view class="divider"></view>
+      <view class="kv" wx:for="{{infoRows}}" wx:key="key">
+        <text class="kv-key">{{item.key}}</text>
+        <text class="kv-value">{{item.value}}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">管控能力</view>
+        <text class="badge badge--{{health.summaryTone}}">{{health.missing}} 项待关注</text>
+      </view>
+      <view class="hint gap-12">{{health.summary}}</view>
+      <view wx:if="{{health.hasReport}}" class="divider"></view>
+      <block wx:if="{{health.hasReport}}">
+        <view class="health-row" wx:for="{{health.items}}" wx:key="key">
+          <view class="row row--between">
+            <text class="text strong">{{item.name}}</text>
+            <text class="badge badge--{{item.tone}}">{{item.label}}</text>
+          </view>
+          <view wx:if="{{item.showTip}}" class="health-tip">{{item.tip}}</view>
+        </view>
+      </block>
+      <view wx:else class="hint">升级电视端后，每次心跳会自动上报权限与后台状态；旧版设备不会伪造「全部正常」。</view>
+      <view class="row" style="margin-top:16rpx">
+        <button class="btn btn-plain btn-sm" bindtap="copyAdb">复制 ADB 授权命令</button>
+      </view>
+      <view class="small" style="margin-top:10rpx">命令供电脑 ADB 调试时使用，电视端无需任何输入。</view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view class="title">版本更新</view>
+        <text wx:if="{{release.hasRelease}}" class="badge badge--{{release.tone}}">{{release.text}}</text>
+      </view>
+      <view wx:if="{{release.hasRelease}}">
+        <view class="kv"><text class="kv-key">当前版本</text><text class="kv-value">{{release.current}}</text></view>
+        <view class="kv"><text class="kv-key">最新版本</text><text class="kv-value">{{release.version}}</text></view>
+        <view wx:if="{{release.force}}" class="hint hint--warn" style="margin-top:8rpx">此版本标记为强制更新，请尽快升级电视端。</view>
+        <view wx:if="{{release.available}}" class="release-notes">{{release.notes}}</view>
+        <button wx:if="{{release.downloadUrl}}" class="btn btn-plain btn-sm" style="margin-top:14rpx" bindtap="copyReleaseUrl">复制安装包地址</button>
+      </view>
+      <view wx:else class="hint">{{release.text}}；家长端不会自动下载或安装 APK。</view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-16">远程操作</view>
+      <view class="action-grid">
+        <view class="action-btn" wx:for="{{actions}}" wx:key="key" bindtap="onActionTap" data-key="{{item.key}}">{{item.label}}</view>
+      </view>
+      <view class="hint" style="margin-top:16rpx">指令有效期 10 分钟；电视离线时留在服务端排队，超时作废。</view>
+    </view>
+
+    <view class="card">
+      <view class="title gap-16">连接诊断</view>
+      <view class="kv" wx:for="{{diagRows}}" wx:key="key">
+        <text class="kv-key">{{item.key}}</text>
+        <text class="kv-value">{{item.value}}</text>
+      </view>
+    </view>
+
+    <view class="card">
+      <view class="row row--between">
+        <view>
           <view class="title">生效中的规则</view>
           <view class="small">配置版本 v{{view.configVersion}}</view>
         </view>
@@ -47,6 +117,21 @@
     </view>
 
     <view class="card">
+      <view class="row row--between">
+        <view class="title">近 7 天使用记录</view>
+        <text class="small">合计 {{usageTotal}}</text>
+      </view>
+      <view class="divider"></view>
+      <view wx:if="{{!usage.length}}" class="small">暂无观看记录</view>
+      <view class="usage-row" wx:for="{{usage}}" wx:key="date">
+        <text class="usage-date">{{item.date}}</text>
+        <view class="usage-track"><view class="usage-bar" style="width:{{item.width}}%"></view></view>
+        <text class="usage-value">{{item.secondsText}}</text>
+      </view>
+      <view class="hint" style="margin-top:14rpx">按这台电视的观看会话统计，与按孩子档案统计的今日报告口径不同。</view>
+    </view>
+
+    <view class="card">
       <view class="title gap-16">最近指令</view>
       <view wx:if="{{!commands.length}}" class="small">还没有下发过指令</view>
       <view class="list-item" wx:for="{{commands}}" wx:key="id">
@@ -56,7 +141,6 @@
         </view>
         <view class="badge badge--{{item.tone}}">{{item.status_label}}</view>
       </view>
-      <view class="hint" style="margin-top:16rpx">指令有效期 10 分钟；设备离线时留在服务端，超时作废并提示「未送达」。</view>
     </view>
 
     <view class="card card--tight" bindtap="openUnbind">
@@ -69,6 +153,24 @@
       </view>
     </view>
   </block>
+
+  <view class="mask" wx:if="{{edit.visible}}" bindtap="closeEdit"></view>
+  <view class="sheet" wx:if="{{edit.visible}}">
+    <view class="sheet-title">编辑设备信息</view>
+    <view class="sheet-desc">名称用于区分多台电视；备注只有家长可见。留空名称会恢复默认名。</view>
+    <view class="field">
+      <view class="field-label">设备名称</view>
+      <input class="input" maxlength="24" placeholder="例如：客厅电视" value="{{edit.name}}" bindinput="onNameInput" />
+    </view>
+    <view class="field">
+      <view class="field-label">备注</view>
+      <textarea class="textarea" maxlength="100" placeholder="例如：老人房间，仅晚间可用" value="{{edit.note}}" bindinput="onNoteInput" />
+    </view>
+    <view class="row">
+      <button class="btn btn-plain grow gap-12" bindtap="closeEdit">取消</button>
+      <button class="btn btn-primary grow" bindtap="saveEdit">保存</button>
+    </view>
+  </view>
 
   <view class="mask" wx:if="{{sheet.visible}}" bindtap="closeSheet"></view>
   <view class="sheet" wx:if="{{sheet.visible}}">

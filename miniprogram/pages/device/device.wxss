@@ -8,3 +8,88 @@
 .page {
     padding-bottom: 48rpx;
 }
+
+.health-row {
+    padding: 16rpx 0;
+    border-bottom: 2rpx solid #f0f3f9;
+}
+
+.health-row:last-child {
+    border-bottom: none;
+}
+
+.health-tip {
+    margin-top: 8rpx;
+    font-size: 23rpx;
+    line-height: 1.5;
+    color: #9a6a20;
+}
+
+.release-notes {
+    margin-top: 14rpx;
+    padding: 18rpx 20rpx;
+    background: #f6f8fc;
+    border-radius: 14rpx;
+    font-size: 24rpx;
+    line-height: 1.6;
+    color: #4d5870;
+    white-space: pre-line;
+}
+
+.action-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16rpx;
+    margin-top: 20rpx;
+}
+
+.action-btn {
+    box-sizing: border-box;
+    padding: 20rpx 8rpx;
+    text-align: center;
+    font-size: 25rpx;
+    color: #3b6bff;
+    background: #f2f6ff;
+    border: 2rpx solid #e2eaff;
+    border-radius: 16rpx;
+}
+
+.action-btn:active {
+    background: #e2eaff;
+}
+
+.usage-row {
+    display: flex;
+    align-items: center;
+    gap: 16rpx;
+    padding: 12rpx 0;
+}
+
+.usage-date {
+    width: 84rpx;
+    flex-shrink: 0;
+    font-size: 23rpx;
+    color: #8a94a8;
+}
+
+.usage-track {
+    flex: 1;
+    height: 16rpx;
+    background: #eef2f9;
+    border-radius: 999rpx;
+    overflow: hidden;
+}
+
+.usage-bar {
+    height: 100%;
+    background: #3b6bff;
+    border-radius: 999rpx;
+}
+
+.usage-value {
+    width: 130rpx;
+    flex-shrink: 0;
+    text-align: right;
+    font-size: 23rpx;
+    color: #4d5870;
+}

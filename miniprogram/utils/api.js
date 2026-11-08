@@ -147,7 +147,6 @@ function normalizeDevice(payload) {
     id: device.id || '',
     name: device.name || '客厅电视',
     model: device.model || '',
-    brand: device.brand || '',
     status: device.status || 'unbound',
     online: payload.online === true,
     last_seen_at: device.last_seen_at || '',
@@ -157,6 +156,14 @@ function normalizeDevice(payload) {
     state,
     today_usage: payload.today_usage || null,
     children: Array.isArray(payload.children) ? payload.children : [],
+    // 设备管理：型号/系统/版本/客户端标识与家长维护的档案。
+    brand: device.brand || '',
+    android_version: device.android_version || '',
+    sdk_int: device.sdk_int || 0,
+    app_version: device.app_version || '',
+    client_id: device.client_id || '',
+    created_at: device.created_at || '',
+    profile: payload.profile || null,
   };
 }
 
@@ -188,6 +195,29 @@ async function getDevice(id) {
 
 function unbindDevice(id) {
   return request({ path: '/v1/devices/' + id, method: 'DELETE' });
+}
+
+// ---------------------------------------------------------------------------
+// 设备管理（借鉴 StudyOnTV 家长面板：设备档案、管控能力、检查更新、使用记录）
+// ---------------------------------------------------------------------------
+
+function updateDeviceProfile(id, patch) {
+  return request({ path: '/v1/devices/' + id, method: 'PATCH', data: patch || {} });
+}
+
+async function deviceHealth(id) {
+  const data = await request({ path: '/v1/devices/' + id + '/health' });
+  return data || {};
+}
+
+async function deviceUsage(id, days) {
+  const data = await request({ path: '/v1/devices/' + id + '/usage', data: { days: days || 7 } });
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+function latestRelease(current) {
+  const query = current ? { current: current } : {};
+  return request({ path: '/v1/app-releases/latest', data: query });
 }
 
 async function getConfig(id) {
@@ -310,6 +340,44 @@ async function listQuestions(params) {
 async function getQuestion(id) {
   const data = await request({ path: '/v1/questions/' + encodeURIComponent(id) });
   return normalizeQuestion(data);
+}
+
+// 题组：把若干道题打包成一个可整体下发的学习单元。
+// 家长端只读内置题组与本家庭自建题组，服务端按 family_id 做隔离。
+// 学习计划：读取孩子今日的按组进度、加练池、到期复习与可领奖励。
+// 计划本身在管理后台配置（家长端也可以改 device config），这里只做展示。
+async function studyToday(params) {
+  const options = params || {};
+  const query = {};
+  if (options.child_id) query.child_id = options.child_id;
+  if (options.device_id) query.device_id = options.device_id;
+  const data = await request({ path: '/v1/study/today', data: query });
+  return {
+    today: data.today || null,
+    plan: data.plan || null,
+    config_version: data.config_version || 0,
+  };
+}
+
+async function listQuestionGroups(params) {
+  const options = params || {};
+  const query = {};
+  if (options.subject) query.subject = options.subject;
+  if (options.grade !== undefined && options.grade !== null && options.grade !== '') query.grade = options.grade;
+  if (options.keyword) query.keyword = options.keyword;
+  if (options.page) query.page = options.page;
+  if (options.page_size) query.page_size = options.page_size;
+  const data = await request({ path: '/v1/question-groups', data: query });
+  return {
+    items: data.items || [],
+    total: typeof data.total === 'number' ? data.total : (data.items || []).length,
+    page: data.page || 1,
+    page_size: data.page_size || (data.items || []).length,
+  };
+}
+
+async function getQuestionGroup(id) {
+  return request({ path: '/v1/question-groups/' + encodeURIComponent(id) });
 }
 
 function questionBody(payload) {
@@ -472,6 +540,10 @@ module.exports = {
   getDevices,
   getDevice,
   unbindDevice,
+  updateDeviceProfile,
+  deviceHealth,
+  deviceUsage,
+  latestRelease,
   getConfig,
   updateConfig,
   sendCommand,
@@ -483,6 +555,9 @@ module.exports = {
   removeChild,
   listQuestions,
   getQuestion,
+  studyToday,
+  listQuestionGroups,
+  getQuestionGroup,
   saveQuestion,
   removeQuestion,
   toggleQuestion,

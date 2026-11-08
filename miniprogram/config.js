@@ -94,6 +94,10 @@ const DEFAULT_CONFIG = {
   offline_rules: { duration_scale: 0.5, max_rounds_per_day: 3 },
   penalty: { enabled: true, minutes_per_wrong: 2, min_minutes: 2 },
   difficulty: 'normal',
+  // 题组模式：空串表示按年级/科目自由抽题；非空表示只从指定题组出题。
+  question_group_id: '',
+  group_size: 5,
+  pass_ratio: 0.6,
   version: 1,
   updated_at: '',
 };
