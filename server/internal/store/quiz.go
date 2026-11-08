@@ -14,21 +14,26 @@ type answerPayload struct {
 	CorrectIndex int `json:"correct_index"`
 }
 
-const questionColumns = `id, family_id, subject, grade, type, stem, options_json, answer_json, explanation, difficulty, source, status`
+const questionColumns = `id, family_id, subject, grade, type, stem, options_json, answer_json, explanation, difficulty, source, status, chapter, topic, stars`
 
-const questionColumnsQ = `q.id, q.family_id, q.subject, q.grade, q.type, q.stem, q.options_json, q.answer_json, q.explanation, q.difficulty, q.source, q.status`
+const questionColumnsQ = `q.id, q.family_id, q.subject, q.grade, q.type, q.stem, q.options_json, q.answer_json, q.explanation, q.difficulty, q.source, q.status, q.chapter, q.topic, q.stars`
 
 func scanQuestion(row interface{ Scan(dest ...any) error }) (*Question, error) {
 	var q Question
 	var familyID sql.NullString
-	var optionsJSON, answerJSON, explanation, difficulty sql.NullString
+	var optionsJSON, answerJSON, explanation, difficulty, chapter, topic sql.NullString
 	if err := row.Scan(&q.ID, &familyID, &q.Subject, &q.Grade, &q.Type, &q.Stem, &optionsJSON, &answerJSON,
-		&explanation, &difficulty, &q.Source, &q.Status); err != nil {
+		&explanation, &difficulty, &q.Source, &q.Status, &chapter, &topic, &q.Stars); err != nil {
 		return nil, err
 	}
 	q.FamilyID = ns(familyID)
 	q.Explanation = explanation.String
 	q.Difficulty = difficulty.String
+	q.Chapter = chapter.String
+	q.Topic = topic.String
+	if q.Stars < 1 || q.Stars > 5 {
+		q.Stars = 3
+	}
 	_ = json.Unmarshal([]byte(optionsJSON.String), &q.Options)
 	var ans answerPayload
 	_ = json.Unmarshal([]byte(answerJSON.String), &ans)

@@ -102,6 +102,17 @@ func (s *Store) ensureColumns() error {
 		{"family_settings", "plan_expires_at", `ALTER TABLE family_settings ADD COLUMN plan_expires_at TEXT NOT NULL DEFAULT ''`},
 		{"family_settings", "plan_source", `ALTER TABLE family_settings ADD COLUMN plan_source TEXT NOT NULL DEFAULT ''`},
 		{"users", "wx_session_key", `ALTER TABLE users ADD COLUMN wx_session_key TEXT NOT NULL DEFAULT ''`},
+		{"questions", "chapter", `ALTER TABLE questions ADD COLUMN chapter TEXT NOT NULL DEFAULT ''`},
+		{"questions", "topic", `ALTER TABLE questions ADD COLUMN topic TEXT NOT NULL DEFAULT ''`},
+		{"device_configs", "question_group_id", `ALTER TABLE device_configs ADD COLUMN question_group_id TEXT NOT NULL DEFAULT ''`},
+		{"device_configs", "group_size", `ALTER TABLE device_configs ADD COLUMN group_size INTEGER NOT NULL DEFAULT 5`},
+		{"device_configs", "pass_ratio", `ALTER TABLE device_configs ADD COLUMN pass_ratio REAL NOT NULL DEFAULT 0.6`},
+		{"device_configs", "study_plan_json", `ALTER TABLE device_configs ADD COLUMN study_plan_json TEXT NOT NULL DEFAULT ''`},
+		{"questions", "stars", `ALTER TABLE questions ADD COLUMN stars INTEGER NOT NULL DEFAULT 3`},
+		{"question_serves", "context", `ALTER TABLE question_serves ADD COLUMN context TEXT NOT NULL DEFAULT 'normal'`},
+		{"devices", "note", `ALTER TABLE devices ADD COLUMN note TEXT NOT NULL DEFAULT ''`},
+		{"devices", "health_json", `ALTER TABLE devices ADD COLUMN health_json TEXT NOT NULL DEFAULT ''`},
+		{"devices", "health_at", `ALTER TABLE devices ADD COLUMN health_at TEXT NOT NULL DEFAULT ''`},
 	}
 	for _, add := range additions {
 		rows, err := s.DB.Query(`PRAGMA table_info(` + add.table + `)`)

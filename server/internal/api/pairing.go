@@ -290,6 +290,10 @@ func (h *Handler) configView(cfg *store.Config, plan ...string) gin.H {
 		"difficulty":          cfg.Difficulty,
 		"offline_rules":       cfg.OfflineRules,
 		"penalty":             cfg.Penalty,
+		"question_group_id":   cfg.QuestionGroupID,
+		"group_size":          cfg.GroupSize,
+		"pass_ratio":          cfg.PassRatio,
+		"study_plan":          cfg.StudyPlan,
 		"version":             cfg.Version,
 		"updated_at":          cfg.UpdatedAt,
 		"entitlements": gin.H{

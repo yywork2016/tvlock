@@ -322,14 +322,26 @@ type QuestionInput struct {
 	Explanation  string
 	Difficulty   string
 	Status       string
+	Chapter      string
+	Topic        string
+	Stars        int
+}
+
+func normalizeStars(n int) int {
+	if n < 1 || n > 5 {
+		return 3
+	}
+	return n
 }
 
 func (s *Store) CreateQuestion(in QuestionInput) (*Question, error) {
 	id := uuid.NewString()
 	_, err := s.DB.Exec(`INSERT INTO questions (id, family_id, subject, grade, type, stem, options_json,
-		answer_json, explanation, difficulty, status, source, created_at) VALUES (?,NULL,?,?,?,?,?,?,?,?,?,'admin',?)`,
+		answer_json, explanation, difficulty, chapter, topic, stars, status, source, created_at)
+		VALUES (?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,'admin',?)`,
 		id, in.Subject, in.Grade, in.Type, in.Stem, mustJSON(in.Options),
-		mustJSON(answerPayload{CorrectIndex: in.CorrectIndex}), in.Explanation, in.Difficulty, in.Status, TS(Now()))
+		mustJSON(answerPayload{CorrectIndex: in.CorrectIndex}), in.Explanation, in.Difficulty,
+		in.Chapter, in.Topic, normalizeStars(in.Stars), in.Status, TS(Now()))
 	if err != nil {
 		return nil, err
 	}
@@ -338,9 +350,10 @@ func (s *Store) CreateQuestion(in QuestionInput) (*Question, error) {
 
 func (s *Store) UpdateQuestion(id string, in QuestionInput) error {
 	_, err := s.DB.Exec(`UPDATE questions SET subject = ?, grade = ?, type = ?, stem = ?, options_json = ?,
-		answer_json = ?, explanation = ?, difficulty = ?, status = ? WHERE id = ?`,
+		answer_json = ?, explanation = ?, difficulty = ?, stars = ?, status = ? WHERE id = ?`,
 		in.Subject, in.Grade, in.Type, in.Stem, mustJSON(in.Options),
-		mustJSON(answerPayload{CorrectIndex: in.CorrectIndex}), in.Explanation, in.Difficulty, in.Status, id)
+		mustJSON(answerPayload{CorrectIndex: in.CorrectIndex}), in.Explanation, in.Difficulty,
+		normalizeStars(in.Stars), in.Status, id)
 	return err
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"kidslock/server/internal/ai"
 	"kidslock/server/internal/config"
 	"kidslock/server/internal/pay"
 	"kidslock/server/internal/quiz"
@@ -25,6 +26,8 @@ type Handler struct {
 	adminAttempts  *loginGuard
 	// wxPay 全局复用一个客户端：access_token 有缓存，每次新建会白白多取一次。
 	wxPay *pay.Client
+	// aiSvc 复用一个带超时与密钥的 AI 客户端；未配置 Key 时接口明确报未配置。
+	aiSvc *ai.Service
 }
 
 func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
@@ -41,6 +44,7 @@ func New(st *store.Store, cfg config.Config, hub *realtime.Hub) *Handler {
 		pairLimiter:    newRateLimiter(5 * time.Second),
 		adminAttempts:  newLoginGuard(5, 5*time.Minute),
 		wxPay:          payClient,
+		aiSvc:          ai.NewService(ai.New(cfg)),
 	}
 }
 
@@ -74,12 +78,20 @@ func (h *Handler) Router() *gin.Engine {
 			admin.GET("/users", h.adminUsers)
 			admin.GET("/families", h.adminFamilies)
 			admin.GET("/devices", h.adminDevices)
+			admin.GET("/app-releases", h.adminListReleases)
+			admin.POST("/app-releases", h.adminCreateRelease)
+			admin.PUT("/app-releases/:id", h.adminUpdateRelease)
 			admin.GET("/audits", h.adminAudits)
 			admin.GET("/questions", h.adminQuestions)
 			admin.POST("/questions", h.createQuestion)
 			admin.PUT("/questions/:id", h.updateQuestion)
 			admin.DELETE("/questions/:id", h.deleteQuestion)
 			admin.PUT("/families/:id/subscription", h.adminSetPlan)
+			registerGroupRoutes(admin, h, "")
+			registerAIRoutes(admin, h, "")
+			admin.GET("/study/overview", h.adminStudyOverview)
+			admin.PUT("/study/plan", h.adminStudyPlanSave)
+			admin.GET("/study/reviews", h.adminStudyReviews)
 			// 订单：查询、主动查单补发、退款。退款不可撤销，故单独成组并强制确认单号。
 			admin.GET("/orders", h.listAdminOrders)
 			admin.GET("/orders/:no", h.getAdminOrder)
@@ -101,10 +113,14 @@ func (h *Handler) Router() *gin.Engine {
 			parent.POST("/devices/pair", h.pairDevice)
 			parent.GET("/devices", h.listDevices)
 			parent.GET("/devices/:id", h.getDevice)
+			parent.PATCH("/devices/:id", h.patchDevice)
 			parent.DELETE("/devices/:id", h.deleteDevice)
 			parent.PUT("/devices/:id/config", h.putDeviceConfig)
 			parent.POST("/devices/:id/commands", h.createCommand)
 			parent.GET("/devices/:id/commands", h.listCommands)
+			parent.GET("/devices/:id/usage", h.deviceUsage)
+			parent.GET("/devices/:id/health", h.deviceHealth)
+			parent.GET("/app-releases/latest", h.parentLatestRelease)
 			parent.GET("/commands/:id", h.getCommand)
 
 			parent.DELETE("/account", h.deleteAccount)
@@ -140,17 +156,25 @@ func (h *Handler) Router() *gin.Engine {
 			parent.GET("/subscriptions/orders", h.listSubscriptionOrders)
 			parent.GET("/subscriptions/orders/:no", h.subscriptionOrder)
 			parent.POST("/subscriptions/cancel", h.cancelSubscription)
+			registerGroupRoutes(parent, h, "family")
+			registerAIRoutes(parent, h, "family")
+			parent.GET("/study/today", h.parentStudyToday)
+			parent.GET("/study/reviews", h.parentStudyReviews)
 		}
 
 		device := v1.Group("", h.DeviceAuth())
 		{
 			device.GET("/device/config", h.deviceConfig)
 			device.POST("/device/quiz/next", h.quizNext)
+			device.POST("/device/quiz/group", h.quizGroup)
 			device.POST("/attempts", h.submitAttemptREST)
 			device.POST("/device/attempts/batch", h.submitAttemptBatch)
 			device.POST("/device/attempts/check", h.checkAttempt)
 			device.POST("/device/state", h.reportStateREST)
 			device.POST("/device/heartbeat", h.heartbeat)
+			device.GET("/device/study/today", h.deviceStudyToday)
+			device.POST("/device/study/reward", h.deviceClaimStudyReward)
+			device.GET("/device/releases/latest", h.deviceLatestRelease)
 		}
 
 		v1.GET("/ws/device", h.wsDevice)

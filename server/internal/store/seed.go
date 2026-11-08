@@ -4,6 +4,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"sort"
+	"strings"
 )
 
 // questions_g8a.json 是八上（初二）内置题库的唯一数据源，随二进制一起发布。
@@ -89,15 +92,116 @@ func (s *Store) SeedBuiltin() error {
 		if difficulty == "" {
 			difficulty = "normal"
 		}
+		stars := starsForDifficulty(difficulty)
 		_, err := s.DB.Exec(`INSERT OR IGNORE INTO questions (id, subject, grade, type, stem, options_json, answer_json,
-			explanation, difficulty, status, source, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			explanation, difficulty, chapter, topic, stars, status, source, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			q.ID, q.Subject, q.Grade, typ, q.Stem, mustJSON(q.Options),
-			mustJSON(answerPayload{CorrectIndex: q.Correct}), q.Explanation, difficulty, "active", "builtin", now)
+			mustJSON(answerPayload{CorrectIndex: q.Correct}), q.Explanation, difficulty,
+			q.Chapter, q.Topic, stars, "active", "builtin", now)
 		if err != nil {
 			return err
 		}
 	}
+	// 已存在的老库行没有 chapter/topic（当时 JSON 有字段但没落库），补写且不覆盖人工编辑。
+	for _, q := range bank.Questions {
+		if q.Chapter == "" && q.Topic == "" {
+			continue
+		}
+		if _, err := s.DB.Exec(`UPDATE questions SET chapter = ?, topic = ?
+			WHERE id = ? AND source = 'builtin' AND chapter = ''`, q.Chapter, q.Topic, q.ID); err != nil {
+			return err
+		}
+	}
+	// 补列前的内置题 stars 落在默认值 3；按难度补写到 2/4，但家长手工改过
+	// （不再是默认 3）的题目一律不动。
+	for _, q := range all {
+		want := starsForDifficulty(q.Difficulty)
+		if want == 3 {
+			continue
+		}
+		if _, err := s.DB.Exec(`UPDATE questions SET stars = ?
+			WHERE id = ? AND source = 'builtin' AND stars = 3`, want, q.ID); err != nil {
+			return err
+		}
+	}
+	return s.seedBuiltinGroups(bank.Grade, bank.Questions)
+}
+
+// starsForDifficulty 把题库现有的三档难度映射成 1–5 星中的 2/3/4 星，
+// 家长可在后台把个别题调到 1 星或 5 星，用于差异化时长奖励。
+func starsForDifficulty(difficulty string) int {
+	switch difficulty {
+	case "easy":
+		return 2
+	case "hard":
+		return 4
+	default:
+		return 3
+	}
+}
+
+// seedBuiltinGroups 按「科目 + 章节」把内置题自动组成题组，让题库开箱即可按组使用。
+// 组 ID 由科目/章节哈希生成，与题目顺序无关，重启后依旧稳定；每次启动只补缺失关系。
+func (s *Store) seedBuiltinGroups(grade int, questions []seedQuestion) error {
+	type bucket struct {
+		subject, chapter string
+		ids              []string
+	}
+	byKey := map[string]*bucket{}
+	var keys []string
+	for _, q := range questions {
+		chapter := strings.TrimSpace(q.Chapter)
+		if chapter == "" {
+			continue
+		}
+		key := q.Subject + "|" + chapter
+		b, ok := byKey[key]
+		if !ok {
+			b = &bucket{subject: q.Subject, chapter: chapter}
+			byKey[key] = b
+			keys = append(keys, key)
+		}
+		b.ids = append(b.ids, q.ID)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		b := byKey[key]
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(key))
+		id := fmt.Sprintf("qg_builtin_%016x", h.Sum64())
+		size := len(b.ids)
+		if size > 5 {
+			size = 5
+		}
+		name := "八上·" + builtinSubjectLabel(b.subject) + "·" + b.chapter
+		if err := s.UpsertBuiltinGroup(id, GroupInput{
+			Name:        name,
+			Subject:     b.subject,
+			Grade:       grade,
+			Chapter:     b.chapter,
+			Description: "按教材章节自动组建，可在题组管理中调整题目与题量",
+			GroupSize:   size,
+			PassRatio:   0.6,
+		}); err != nil {
+			return fmt.Errorf("seed builtin group %s: %w", id, err)
+		}
+		if _, err := s.AddGroupItems(id, b.ids); err != nil {
+			return fmt.Errorf("seed builtin group items %s: %w", id, err)
+		}
+	}
 	return nil
+}
+
+func builtinSubjectLabel(key string) string {
+	labels := map[string]string{
+		"chinese": "语文", "math": "数学", "english": "英语", "physics": "物理",
+		"ethics": "道法", "history": "历史", "geography": "地理", "biology": "生物",
+		"pinyin": "拼音", "poetry": "古诗",
+	}
+	if v, ok := labels[key]; ok {
+		return v
+	}
+	return key
 }
 
 var builtinQuestions = []seedQuestion{

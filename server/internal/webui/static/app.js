@@ -34,15 +34,22 @@ const ACTION_LABELS = {
   'device.pair': '绑定设备',
   'device.unbind': '解绑设备',
   'device.config.update': '更新设备配置',
-  'device.command': '下发设备指令'
+  'device.command': '下发设备指令',
+  'device.profile.update': '修改设备名称/备注',
+  'app_release.create': '发布客户端版本',
+  'app_release.update': '更新客户端版本'
 };
 
 const VIEW_META = {
   dashboard: { kicker: 'OPERATIONS / OVERVIEW', title: '总览', sub: '家庭、设备与今日学习数据的整体视图' },
   users: { kicker: 'OPERATIONS / ACCOUNTS', title: '用户', sub: '家长账号、家庭归属与设备规模' },
   families: { kicker: 'OPERATIONS / FAMILIES', title: '家庭', sub: '家庭结构、孩子数量与设备绑定' },
-  devices: { kicker: 'OPERATIONS / DEVICES', title: '设备', sub: '绑定状态、在线情况与最近活跃时间' },
+  devices: { kicker: 'OPERATIONS / DEVICES', title: '设备', sub: '绑定状态、在线情况、TV 版本与管控能力体检' },
+  releases: { kicker: 'OPERATIONS / APP RELEASES', title: '版本发布', sub: 'TV 客户端版本、强制更新与安装包校验值' },
   questions: { kicker: 'OPERATIONS / QUESTION BANK', title: '题库', sub: '维护内置与运营新增的题目内容' },
+  groups: { kicker: 'OPERATIONS / QUESTION GROUPS', title: '题组', sub: '把题目按章节组建成可整体下发的学习单元' },
+  ai: { kicker: 'OPERATIONS / AI AUTHORING', title: 'AI 出题', sub: 'DeepSeek 生成并审题，人工确认后才进入题库' },
+  study: { kicker: 'OPERATIONS / STUDY PLAN', title: '学习计划', sub: '每日组数、答对比例、累计加练池与间隔重复复习' },
   orders: { kicker: 'OPERATIONS / ORDERS', title: '订单', sub: '支付流水、发货补单与退款处置' },
   audits: { kicker: 'OPERATIONS / AUDIT TRAIL', title: '审计日志', sub: '管理员、家长与设备的近期操作记录' }
 };
@@ -58,7 +65,7 @@ const state = {
   questionCache: new Map(),
   orderNo: null,
   orderDetail: null,
-  pages: { users: 1, families: 1, devices: 1, questions: 1, orders: 1, audits: 1 }
+  pages: { users: 1, families: 1, devices: 1, releases: 1, questions: 1, groups: 1, ai: 1, study: 1, orders: 1, audits: 1 }
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -453,17 +460,30 @@ async function loadDevices(page = 1) {
     const rows = data.items || [];
     $('#devicesBody').innerHTML = rows.length ? rows.map((item) => {
       const d = item.device || {};
+      const profile = item.profile || {};
       const model = [d.brand, d.model].filter(Boolean).join(' ') || '—';
+      const version = d.app_version || '未上报';
+      const system = d.android_version ? 'Android ' + d.android_version + (d.sdk_int ? ' / SDK ' + d.sdk_int : '') : '未上报';
+      const perms = (profile.health && profile.health.permissions) || null;
+      let health = badge('未上报', 'muted');
+      if (perms) {
+        const keys = Object.keys(perms);
+        const missing = keys.filter((key) => perms[key] !== true && key !== 'autostart' && key !== 'device_admin');
+        health = missing.length ? badge(missing.length + ' 项待处理', 'warn') : badge('正常', 'ok');
+        if (profile.health_stale) health += ' ' + badge('状态过期', 'muted');
+      }
       return `<tr>
-        <td><div class="cell-main"><strong>${esc(d.name || '未命名设备')}</strong><small>${esc(d.client_id)}</small></div></td>
+        <td><div class="cell-main"><strong>${esc(d.name || '未命名设备')}</strong><small>${esc(d.client_id)}${profile.note ? ' · ' + esc(profile.note) : ''}</small></div></td>
         <td>${esc(model)}</td>
         <td>${esc(item.family_name || '—')}</td>
         <td>${item.online ? badge('在线', 'ok', true) : badge('离线', 'muted', true)}</td>
+        <td><div class="cell-main"><strong>${esc(version)}</strong><small>${esc(system)}</small></div></td>
+        <td>${health}</td>
         <td>${badge(d.status === 'bound' ? '已绑定' : '未绑定', d.status === 'bound' ? 'info' : 'muted')}</td>
         <td class="mono">${esc(fmtTime(d.last_seen_at))}</td>
         <td class="mono">${esc(fmtTime(d.created_at))}</td>
       </tr>`;
-    }).join('') : emptyRow(7, '暂无设备数据');
+    }).join('') : emptyRow(9, '暂无设备数据');
     tableDone('devices');
     renderPager('devices', data);
   } catch (err) {
@@ -471,6 +491,119 @@ async function loadDevices(page = 1) {
     emptyPager('devices');
   }
 }
+
+/* ---------- app releases（设备管理 / 版本发布） ---------- */
+
+const releaseState = { cache: new Map(), editing: null };
+
+function releaseBody(r) {
+  return {
+    platform: r.platform || 'tv',
+    version: r.version || '',
+    version_code: Number(r.version_code) || 0,
+    notes: r.notes || '',
+    force_update: !!r.force_update,
+    download_url: r.download_url || '',
+    sha256: r.sha256 || '',
+    min_sdk: Number(r.min_sdk) || 0,
+    status: r.status || 'published'
+  };
+}
+
+async function loadReleases() {
+  setTableLoading('releases');
+  try {
+    const platform = ($('#releasesPlatform').value || '').trim();
+    const data = await api(`/app-releases?platform=${encodeURIComponent(platform)}&limit=50`);
+    const rows = data.items || [];
+    releaseState.cache = new Map(rows.map((r) => [r.id, r]));
+    $('#releasesBody').innerHTML = rows.length ? rows.map((r) => `<tr>
+      <td>${esc(r.platform === 'tv' ? 'TV' : '手机 / 平板')}</td>
+      <td><div class="cell-main"><strong>${esc(r.version)}</strong><small>${esc(r.sha256 ? 'SHA-256 已登记' : '无校验值')}</small></div></td>
+      <td class="mono">${esc(r.version_code)}</td>
+      <td>${badge(r.status === 'published' ? '已发布' : r.status === 'draft' ? '草稿' : '已下线', r.status === 'published' ? 'ok' : r.status === 'draft' ? 'warn' : 'muted')}</td>
+      <td>${r.force_update ? badge('强制', 'danger') : badge('否', 'muted')}</td>
+      <td class="mono">${esc(r.min_sdk || 0)}</td>
+      <td><span class="cell-main"><small>${esc((r.notes || '—').replace(/\n/g, ' / ').slice(0, 60))}</small></span></td>
+      <td class="mono">${esc(fmtTime(r.published_at || r.created_at))}</td>
+      <td>
+        <button type="button" class="btn btn-ghost btn-sm" data-release-edit="${esc(r.id)}">编辑</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-release-toggle="${esc(r.id)}">${r.status === 'published' ? '下线' : '发布'}</button>
+      </td>
+    </tr>`).join('') : emptyRow(9, '尚未发布任何版本');
+    tableDone('releases');
+    emptyPager('releases');
+  } catch (err) {
+    setTableError('releases', err.message);
+    emptyPager('releases');
+  }
+}
+
+function openReleaseModal(release) {
+  releaseState.editing = release ? release.id : null;
+  $('#releaseModalTitle').textContent = release ? '编辑版本' : '发布新版本';
+  $('#rPlatform').value = release ? release.platform || 'tv' : 'tv';
+  $('#rVersion').value = release ? release.version || '' : '';
+  $('#rVersionCode').value = release ? String(release.version_code || 0) : '1';
+  $('#rStatus').value = release ? release.status || 'published' : 'published';
+  $('#rForce').value = release && release.force_update ? '1' : '0';
+  $('#rMinSDK').value = release ? String(release.min_sdk || 0) : '0';
+  $('#rUrl').value = release ? release.download_url || '' : '';
+  $('#rSha').value = release ? release.sha256 || '' : '';
+  $('#rNotes').value = release ? release.notes || '' : '';
+  $('#releaseModal').hidden = false;
+}
+
+async function saveRelease(event) {
+  event.preventDefault();
+  const body = releaseBody({
+    platform: $('#rPlatform').value,
+    version: $('#rVersion').value.trim(),
+    version_code: Number($('#rVersionCode').value),
+    notes: $('#rNotes').value.trim(),
+    force_update: $('#rForce').value === '1',
+    download_url: $('#rUrl').value.trim(),
+    sha256: $('#rSha').value.trim(),
+    min_sdk: Number($('#rMinSDK').value),
+    status: $('#rStatus').value
+  });
+  if (!body.version) { toast('请填写版本号', 'error'); return; }
+  try {
+    const id = releaseState.editing;
+    await api(id ? `/app-releases/${encodeURIComponent(id)}` : '/app-releases', {
+      method: id ? 'PUT' : 'POST', body: JSON.stringify(body)
+    });
+    $('#releaseModal').hidden = true;
+    releaseState.editing = null;
+    toast(id ? '版本已更新' : '版本已发布');
+    await loadReleases();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function toggleRelease(id) {
+  const r = releaseState.cache.get(id);
+  if (!r) return;
+  const next = Object.assign({}, releaseBody(r), { status: r.status === 'published' ? 'retired' : 'published' });
+  try {
+    await api(`/app-releases/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(next) });
+    toast(next.status === 'published' ? '版本已发布' : '版本已下线');
+    await loadReleases();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function wireReleases() {
+  $('#createReleaseBtn').addEventListener('click', () => openReleaseModal(null));
+  $('#releaseForm').addEventListener('submit', saveRelease);
+  $('#releasesPlatform').addEventListener('change', () => loadReleases());
+  $('#releasesBody').addEventListener('click', (event) => {
+    const btn = event.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.releaseEdit) openReleaseModal(releaseState.cache.get(btn.dataset.releaseEdit));
+    else if (btn.dataset.releaseToggle) toggleRelease(btn.dataset.releaseToggle);
+  });
+}
+
+document.addEventListener('DOMContentLoaded', wireReleases);
 
 /* ---------- questions ---------- */
 
@@ -797,7 +930,11 @@ const loaders = {
   users: loadUsers,
   families: loadFamilies,
   devices: loadDevices,
+  releases: loadReleases,
   questions: loadQuestions,
+  groups: loadGroups,
+  ai: loadAI,
+  study: loadStudy,
   orders: loadOrders,
   audits: loadAudits
 };
@@ -990,7 +1127,7 @@ function wireEvents() {
     }
   });
 
-  ['users', 'families', 'devices', 'questions', 'orders', 'audits'].forEach((kind) => {
+  ['users', 'families', 'devices', 'questions', 'groups', 'ai', 'orders', 'audits'].forEach((kind) => {
     const pager = $(`#${kind}Pager`);
     if (!pager) return;
     pager.addEventListener('click', (event) => {
@@ -1152,6 +1289,448 @@ function wireEvents() {
     if (state.grid && typeof state.grid.onResize === 'function') state.grid.onResize();
   });
 }
+
+/* ---------- 题组 ---------- */
+
+const groupState = { editing: null, detail: null, cache: new Map() };
+
+async function loadGroups(page = 1) {
+  state.pages.groups = page;
+  setTableLoading('groups');
+  try {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    params.set('page_size', String(PAGE_SIZE));
+    const keyword = ($('#groupsSearch').value || '').trim();
+    if (keyword) params.set('keyword', keyword);
+    const subject = $('#groupsSubject').value;
+    if (subject) params.set('subject', subject);
+    const grade = $('#groupsGrade').value;
+    if (grade) params.set('grade', grade);
+
+    const data = await api('/question-groups?' + params.toString());
+    const rows = data.items || [];
+    groupState.cache = new Map(rows.map((g) => [g.id, g]));
+    $('#groupsBody').innerHTML = rows.length ? rows.map((g) => `<tr>
+      <td><div class="cell-main"><strong>${esc(g.name)}</strong><small>${esc(g.chapter || '未分章节')} · ${esc(shortId(g.id))}</small></div></td>
+      <td>${esc(SUBJECT_LABELS[g.subject] || '不限')} · ${esc(GRADE_LABELS[g.grade] || (g.grade + ' 年级'))}</td>
+      <td class="mono">${fmtNum(g.item_count)}</td>
+      <td class="mono">${fmtNum(g.group_size)}</td>
+      <td class="mono">${Math.round((g.pass_ratio || 0) * 100)}%</td>
+      <td>${badge(g.source === 'builtin' ? '内置' : g.source === 'ai' ? 'AI' : '运营', g.source === 'builtin' ? 'muted' : 'info')}</td>
+      <td class="col-actions"><div class="row-actions">
+        <button class="btn btn-ghost btn-sm" data-group-detail="${esc(g.id)}">题目</button>
+        <button class="btn btn-ghost btn-sm" data-group-edit="${esc(g.id)}">编辑</button>
+        <button class="btn btn-danger btn-sm" data-group-delete="${esc(g.id)}">停用</button>
+      </div></td>
+    </tr>`).join('') : emptyRow(7, '暂无题组，内置题组会在服务启动时按章节自动组建');
+    tableDone('groups');
+    renderPager('groups', data);
+  } catch (err) {
+    setTableError('groups', err.message);
+    emptyPager('groups');
+  }
+}
+
+function openGroupModal(group) {
+  groupState.editing = group ? group.id : null;
+  $('#groupModalTitle').textContent = group ? '编辑题组' : '新建题组';
+  $('#gName').value = group ? group.name || '' : '';
+  $('#gSubject').value = group ? group.subject || '' : 'math';
+  $('#gGrade').value = String(group ? group.grade : 8);
+  $('#gChapter').value = group ? group.chapter || '' : '';
+  $('#gSize').value = group ? group.group_size || 5 : 5;
+  $('#gRatio').value = group ? group.pass_ratio || 0.6 : 0.6;
+  $('#gDescription').value = group ? group.description || '' : '';
+  $('#groupModal').hidden = false;
+}
+
+async function saveGroup(event) {
+  event.preventDefault();
+  const body = {
+    name: $('#gName').value.trim(),
+    subject: $('#gSubject').value,
+    grade: Number($('#gGrade').value),
+    chapter: $('#gChapter').value.trim(),
+    group_size: Number($('#gSize').value) || 5,
+    pass_ratio: Number($('#gRatio').value) || 0.6,
+    description: $('#gDescription').value.trim()
+  };
+  if (!body.name) { toast('请填写题组名称', 'error'); return; }
+  try {
+    const id = groupState.editing;
+    await api(id ? `/question-groups/${encodeURIComponent(id)}` : '/question-groups', {
+      method: id ? 'PUT' : 'POST', body: JSON.stringify(body)
+    });
+    $('#groupModal').hidden = true;
+    groupState.editing = null;
+    toast(id ? '题组已更新' : '题组已创建');
+    await loadGroups(state.pages.groups);
+    await fillAIGroupOptions();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function openGroupDetail(id) {
+  groupState.detail = id;
+  try {
+    const g = await api(`/question-groups/${encodeURIComponent(id)}`);
+    $('#groupDetailTitle').textContent = g.name;
+    $('#groupDetailMeta').textContent =
+      `${SUBJECT_LABELS[g.subject] || '不限'} · ${GRADE_LABELS[g.grade] || g.grade} · 共 ${g.item_count} 题 · 每组 ${g.group_size} 题 · 答对 ${Math.round((g.pass_ratio || 0) * 100)}% 过关`;
+    const items = g.items || [];
+    $('#groupItemsBody').innerHTML = items.length ? items.map((q) => `<tr>
+      <td><div class="cell-main"><strong class="stem-cell" title="${esc(q.stem)}">${esc(q.stem)}</strong><small>${esc(shortId(q.id))}</small></div></td>
+      <td>${esc(SUBJECT_LABELS[q.subject] || q.subject)} · ${esc(GRADE_LABELS[q.grade] || q.grade)}</td>
+      <td class="col-actions"><button class="btn btn-danger btn-sm" data-group-remove="${esc(q.id)}">移出</button></td>
+    </tr>`).join('') : emptyRow(3, '组内还没有题目，可在上方粘贴题目 ID 添加');
+    $('#groupDetailModal').hidden = false;
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function addGroupItems() {
+  const id = groupState.detail;
+  if (!id) return;
+  const ids = ($('#groupAddIds').value || '').split(/[,，\s]+/).map((v) => v.trim()).filter(Boolean);
+  if (!ids.length) { toast('请先填写题目 ID', 'error'); return; }
+  try {
+    const data = await api(`/question-groups/${encodeURIComponent(id)}/items`, {
+      method: 'POST', body: JSON.stringify({ question_ids: ids })
+    });
+    $('#groupAddIds').value = '';
+    toast(`已加入 ${data.added} 道题`);
+    await openGroupDetail(id);
+    await loadGroups(state.pages.groups);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+async function deactivateGroup(id) {
+  const ok = await confirmDialog({ title: '停用题组', message: '停用后该组不再出现在选择题列表，已下发的答题不受影响。', confirmText: '停用' });
+  if (!ok) return;
+  try {
+    await api(`/question-groups/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    toast('题组已停用');
+    await loadGroups(state.pages.groups);
+    await fillAIGroupOptions();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/* ---------- AI 出题与审题 ---------- */
+
+async function fillAIGroupOptions() {
+  const select = $('#aiGroup');
+  if (!select) return;
+  const current = select.value;
+  try {
+    const data = await api('/question-groups?page=1&page_size=100');
+    select.innerHTML = '<option value="">不加入</option>' + (data.items || []).map((g) =>
+      `<option value="${esc(g.id)}">${esc(g.name)}（${fmtNum(g.item_count)} 题）</option>`).join('');
+    if (current) select.value = current;
+  } catch (err) { /* 状态提示由 loadAI 负责 */ }
+}
+
+async function refreshAIStatus() {
+  try {
+    const s = await api('/ai/status');
+    $('#aiStatusBadge').innerHTML = badge(s.configured ? '已配置' : '未配置', s.configured ? 'ok' : 'warn');
+    $('#aiModelHint').textContent = s.model ? `模型：${s.model}` : '';
+    $('#aiNotice').textContent = (s.notice || '') + (s.configured ? '' :
+      ' 当前未配置：请在服务端设置 KIDSLOCK_DEEPSEEK_API_KEY 后重启服务。');
+    $('#aiGenerateBtn').disabled = !s.configured;
+  } catch (err) {
+    $('#aiStatusBadge').innerHTML = badge('状态不可用', 'danger');
+    $('#aiNotice').textContent = err.message;
+    $('#aiGenerateBtn').disabled = true;
+  }
+}
+
+function draftPayload(d) {
+  if (!d || !d.question) return {};
+  if (typeof d.question === 'string') {
+    try { return JSON.parse(d.question); } catch (err) { return {}; }
+  }
+  return d.question;
+}
+
+function draftReview(d) {
+  if (!d || !d.review) return null;
+  if (typeof d.review === 'string') {
+    try { return JSON.parse(d.review); } catch (err) { return null; }
+  }
+  return d.review && d.review.verdict ? d.review : null;
+}
+
+async function loadAI(page = 1) {
+  state.pages.ai = page;
+  setTableLoading('ai');
+  await refreshAIStatus();
+  await fillAIGroupOptions();
+  try {
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    params.set('page_size', String(PAGE_SIZE));
+    const status = $('#aiDraftStatus').value;
+    if (status) params.set('status', status);
+    const data = await api('/ai/drafts?' + params.toString());
+    const rows = data.items || [];
+    $('#aiBody').innerHTML = rows.length ? rows.map((d) => {
+      const q = draftPayload(d);
+      const r = draftReview(d);
+      const verdict = r ? (r.verdict === 'pass' ? ['通过', 'ok'] : r.verdict === 'reject' ? ['建议驳回', 'danger'] : ['建议修改', 'warn']) : ['未审题', 'muted'];
+      const issues = r && Array.isArray(r.issues) && r.issues.length ? ` · ${esc(r.issues.join('；'))}` : '';
+      return `<tr>
+        <td><div class="cell-main"><strong class="stem-cell" title="${esc(q.stem || '')}">${esc(q.stem || '（题干缺失）')}</strong><small>${esc(shortId(d.id))} · 批次 ${esc(d.batch_id || '')}</small></div></td>
+        <td>${esc(SUBJECT_LABELS[q.subject] || q.subject || '—')} · ${esc(GRADE_LABELS[q.grade] || q.grade || '—')}</td>
+        <td>${badge(verdict[0] + (r && r.score ? ` ${r.score}分` : ''), verdict[1])}<small class="form-hint" style="display:block;margin-top:4px;">${issues || esc(r && r.suggestion ? r.suggestion : '')}</small></td>
+        <td>${badge(d.status === 'pending' ? '待审核' : d.status === 'approved' ? '已通过' : '已驳回', d.status === 'pending' ? 'warn' : d.status === 'approved' ? 'ok' : 'muted')}</td>
+        <td class="col-actions"><div class="row-actions">
+          ${d.status === 'pending' ? `<button class="btn btn-ghost btn-sm" data-ai-review="${esc(d.id)}">重审</button>
+          <button class="btn btn-primary btn-sm" data-ai-approve="${esc(d.id)}">通过</button>
+          <button class="btn btn-danger btn-sm" data-ai-reject="${esc(d.id)}">驳回</button>` : '—'}
+        </div></td>
+      </tr>`;
+    }).join('') : emptyRow(5, '暂无草稿，配置好 AI 后可在上方生成');
+    tableDone('ai');
+    renderPager('ai', data);
+  } catch (err) {
+    setTableError('ai', err.message);
+    emptyPager('ai');
+  }
+}
+
+async function generateAIDrafts() {
+  const btn = $('#aiGenerateBtn');
+  const body = {
+    subject: $('#aiSubject').value,
+    grade: Number($('#aiGrade').value),
+    chapter: $('#aiChapter').value.trim(),
+    topic: $('#aiTopic').value.trim(),
+    count: Number($('#aiCount').value) || 5,
+    difficulty: $('#aiDifficulty').value,
+    review: $('#aiReview').value === '1',
+    group_id: $('#aiGroup').value || ''
+  };
+  btn.disabled = true;
+  btn.textContent = '生成中…';
+  try {
+    const data = await api('/ai/generate', { method: 'POST', body: JSON.stringify(body) });
+    toast(`已生成 ${data.count} 道待审草稿`);
+    if (data.warnings && data.warnings.length) toast(data.warnings.slice(0, 2).join('；'), 'warn');
+    $('#aiDraftStatus').value = 'pending';
+    await loadAI(1);
+  } catch (err) { toast(err.message, 'error'); }
+  finally {
+    btn.textContent = '生成草稿';
+    btn.disabled = false;
+  }
+}
+
+async function actOnDraft(id, action) {
+  try {
+    if (action === 'review') {
+      await api('/ai/review', { method: 'POST', body: JSON.stringify({ draft_ids: [id] }) });
+      toast('审题完成');
+    } else if (action === 'approve') {
+      await api(`/ai/drafts/${encodeURIComponent(id)}/approve`, {
+        method: 'POST', body: JSON.stringify({ group_id: $('#aiGroup').value || '' })
+      });
+      toast('已入库并生效');
+      await loadGroups(state.pages.groups);
+    } else {
+      await api(`/ai/drafts/${encodeURIComponent(id)}/reject`, { method: 'POST', body: '{}' });
+      toast('已驳回');
+    }
+    await loadAI(state.pages.ai);
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+/* ---------- study plan ---------- */
+
+const studyState = { deviceId: '', childId: '', plan: null };
+
+const STUDY_MODE_LABELS = { free: '自由练习', streak: '连续答对', group: '按组闯关' };
+
+function fillStudyForm(plan) {
+  const p = plan || {};
+  $('#studyMode').value = p.mode || 'free';
+  $('#studyDailyGroups').value = p.daily_groups || 3;
+  $('#studyGroupSize').value = p.group_size || 5;
+  $('#studyPassRatio').value = p.pass_ratio || 0.6;
+  $('#studyWrongThreshold').value = p.practice_wrong_threshold || 0;
+  $('#studyAddCount').value = p.practice_add_count || 1;
+  $('#studyGroupReward').value = p.group_reward_minutes || 0;
+  $('#studySpaced').checked = !!p.spaced_repeat;
+  $('#studyStarReward').checked = !!p.star_reward_enabled;
+  $('#studyEnforce').checked = !!p.enforce_daily_groups;
+  const stars = p.star_minutes || [1, 2, 3, 4, 5];
+  for (let i = 0; i < 5; i++) $('#studyStar' + (i + 1)).value = stars[i] || 0;
+}
+
+function readStudyForm() {
+  const num = (id, fallback) => {
+    const n = Number($('#' + id).value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  return {
+    mode: $('#studyMode').value,
+    daily_groups: num('studyDailyGroups', 3),
+    group_size: num('studyGroupSize', 5),
+    pass_ratio: num('studyPassRatio', 0.6),
+    practice_wrong_threshold: num('studyWrongThreshold', 0),
+    practice_add_count: num('studyAddCount', 1),
+    group_reward_minutes: num('studyGroupReward', 10),
+    star_reward_enabled: $('#studyStarReward').checked,
+    star_minutes: [1, 2, 3, 4, 5].map((i) => num('studyStar' + i, i)),
+    spaced_repeat: $('#studySpaced').checked,
+    enforce_daily_groups: $('#studyEnforce').checked
+  };
+}
+
+function renderStudySummary(data) {
+  const today = data.today;
+  if (!today) {
+    $('#studySummary').innerHTML = '<p class="form-hint">暂无孩子档案，请先在家长端添加孩子。</p>';
+    $('#studyDate').textContent = '';
+    return;
+  }
+  const task = today.current_task;
+  const rows = [
+    ['今日完成组数', `${today.day.groups_done} / ${today.day.groups_target}`],
+    ['今日答题 / 答对', `${today.day.questions_answered} / ${today.day.questions_correct}`],
+    ['当前组进度', task ? `${task.answered} / ${task.size} 题，需答对 ${task.required_correct}` : '无进行中任务'],
+    ['加练池待做', `${today.practice_pending} 道${today.practice_gate ? ' · 先清池' : ''}`],
+    ['到期复习题', `${today.review_due} 道`],
+    ['可领奖励', today.reward_ready ? `${today.reward_minutes} 分钟` : '—']
+  ];
+  $('#studySummary').innerHTML = rows.map(([label, value]) => `<div class="panel" style="padding:12px 14px; margin:0;">
+    <small class="form-hint">${esc(label)}</small>
+    <div style="font-size:17px; font-weight:600; margin-top:6px;">${esc(value)}</div>
+  </div>`).join('');
+  $('#studyModeBadge').innerHTML = badge(STUDY_MODE_LABELS[today.mode] || today.mode,
+    today.enabled ? 'ok' : 'muted', true);
+  $('#studyDate').textContent = today.date || '';
+  $('#studyMeta').textContent = `设备 ${shortId(data.device_id)} · 配置 v${data.config_version || 0}`;
+}
+
+async function loadStudyReviews() {
+  if (!studyState.childId) {
+    $('#studyReviewBody').innerHTML = emptyRow(5, '请选择孩子');
+    return;
+  }
+  try {
+    const data = await api('/study/reviews?child_id=' + encodeURIComponent(studyState.childId));
+    const rows = data.items || [];
+    $('#studyReviewBody').innerHTML = rows.length ? rows.map((r) => `<tr>
+      <td class="mono">${esc(shortId(r.question_id))}</td>
+      <td class="mono">Lv.${esc(r.level)}</td>
+      <td class="mono">${esc(r.due_at)}</td>
+      <td class="mono">${esc(r.review_count)}</td>
+      <td>${badge(r.last_correct ? '答对' : '答错', r.last_correct ? 'ok' : 'warn')}</td>
+    </tr>`).join('') : emptyRow(5, '暂无复习记录，开启间隔重复并答题后生成');
+    $('#studyReviewState').hidden = true;
+  } catch (err) {
+    $('#studyReviewBody').innerHTML = emptyRow(5, err.message);
+  }
+}
+
+async function loadStudy() {
+  const params = new URLSearchParams();
+  if (studyState.deviceId) params.set('device_id', studyState.deviceId);
+  if (studyState.childId) params.set('child_id', studyState.childId);
+  try {
+    const data = await api('/study/overview?' + params.toString());
+    const devices = data.devices || [];
+    $('#studyDevice').innerHTML = '<option value="">选择设备</option>' + devices.map((d) =>
+      `<option value="${esc(d.id)}">${esc(d.name || d.client_id || shortId(d.id))}${d.family_name ? ' · ' + esc(d.family_name) : ''}</option>`).join('');
+    const children = data.children || [];
+    $('#studyChild').innerHTML = '<option value="">选择孩子</option>' + children.map((c) =>
+      `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(GRADE_LABELS[c.grade] || (c.grade + ' 年级'))}</option>`).join('');
+    studyState.deviceId = data.device_id || '';
+    studyState.childId = data.child_id || '';
+    $('#studyDevice').value = studyState.deviceId;
+    $('#studyChild').value = studyState.childId;
+    studyState.plan = data.plan || null;
+    fillStudyForm(studyState.plan);
+    renderStudySummary(data);
+    await loadStudyReviews();
+  } catch (err) {
+    toast(err.message, 'error');
+    $('#studySummary').innerHTML = `<p class="form-hint">${esc(err.message)}</p>`;
+  }
+}
+
+async function saveStudy(event) {
+  event.preventDefault();
+  if (!studyState.deviceId) {
+    toast('请先选择设备', 'error');
+    return;
+  }
+  try {
+    await api('/study/plan?device_id=' + encodeURIComponent(studyState.deviceId), {
+      method: 'PUT',
+      body: JSON.stringify(readStudyForm())
+    });
+    toast('学习计划已保存并推送给设备');
+    await loadStudy();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function wireStudy() {
+  $('#studyForm').addEventListener('submit', saveStudy);
+  $('#studyResetBtn').addEventListener('click', () => fillStudyForm(studyState.plan));
+  $('#studyDevice').addEventListener('change', () => {
+    studyState.deviceId = $('#studyDevice').value;
+    loadStudy();
+  });
+  $('#studyChild').addEventListener('change', () => {
+    studyState.childId = $('#studyChild').value;
+    loadStudy();
+  });
+}
+
+document.addEventListener('DOMContentLoaded', wireStudy);
+
+function wireGroupsAI() {
+  $('#createGroupBtn').addEventListener('click', () => openGroupModal(null));
+  $('#groupForm').addEventListener('submit', saveGroup);
+  $('#groupsSearch').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); loadGroups(1); }
+  });
+  ['groupsSubject', 'groupsGrade'].forEach((id) => {
+    $(`#${id}`).addEventListener('change', () => loadGroups(1));
+  });
+  $('#groupsBody').addEventListener('click', (event) => {
+    const target = event.target.closest('button');
+    if (!target) return;
+    if (target.dataset.groupDetail) openGroupDetail(target.dataset.groupDetail);
+    else if (target.dataset.groupEdit) openGroupModal(groupState.cache.get(target.dataset.groupEdit));
+    else if (target.dataset.groupDelete) deactivateGroup(target.dataset.groupDelete);
+  });
+  $('#groupAddBtn').addEventListener('click', addGroupItems);
+  $('#groupRefreshBtn').addEventListener('click', () => openGroupDetail(groupState.detail));
+  $('#groupItemsBody').addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-group-remove]');
+    if (!btn || !groupState.detail) return;
+    try {
+      await api(`/question-groups/${encodeURIComponent(groupState.detail)}/items/${encodeURIComponent(btn.dataset.groupRemove)}`, { method: 'DELETE' });
+      await openGroupDetail(groupState.detail);
+      await loadGroups(state.pages.groups);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  $('#aiGenerateBtn').addEventListener('click', generateAIDrafts);
+  $('#aiDraftStatus').addEventListener('change', () => loadAI(1));
+  $('#aiBody').addEventListener('click', (event) => {
+    const btn = event.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.aiReview) actOnDraft(btn.dataset.aiReview, 'review');
+    else if (btn.dataset.aiApprove) actOnDraft(btn.dataset.aiApprove, 'approve');
+    else if (btn.dataset.aiReject) actOnDraft(btn.dataset.aiReject, 'reject');
+  });
+}
+
+document.addEventListener('DOMContentLoaded', wireGroupsAI);
 
 async function boot() {
   wireEvents();

@@ -16,11 +16,12 @@ const (
 	codeNotFound     = 40401
 	codeConflict     = 40901
 	// codeDailyLimit 表示今日可观看时长已用完，TV 据此进入「今日结束」而非报错重试。
-	codeDailyLimit = 40902
-	codeExpired    = 41001
-	codeTooMany    = 42901
-	codeNoQuestion = 42201
-	codeInternal   = 50001
+	codeDailyLimit  = 40902
+	codeExpired     = 41001
+	codeTooMany     = 42901
+	codeNoQuestion  = 42201
+	codeInternal    = 50001
+	codeUnavailable = 50301
 )
 
 type apiError struct {
@@ -40,6 +41,12 @@ func notFound(msg string) *apiError   { return &apiError{http.StatusNotFound, co
 func conflict(msg string) *apiError   { return &apiError{http.StatusConflict, codeConflict, msg} }
 func expiredErr(msg string) *apiError { return &apiError{http.StatusGone, codeExpired, msg} }
 func tooMany(msg string) *apiError    { return &apiError{http.StatusTooManyRequests, codeTooMany, msg} }
+
+// unavailable 用于「外部依赖未配置/不可用」，与参数错误区分开，
+// 前端可以据此提示去配置而不是让用户反复改请求。
+func unavailable(msg string) *apiError {
+	return &apiError{http.StatusServiceUnavailable, codeUnavailable, msg}
+}
 
 // dailyLimitErr 携带额度明细，TV 可以直接展示「今日已用 60/60 分钟」。
 func dailyLimitErr(msg string) *apiError {

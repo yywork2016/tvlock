@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS devices (
     token_hash         TEXT,
     pin_verifier       TEXT,
     capabilities_json  TEXT,
+    -- 设备管理（参考 StudyOnTV 家长面板）：家长自定义备注 + TV 上报的管控能力快照。
+    -- 上报内容由服务端白名单收敛，不信任设备自报的任意字段。
+    note               TEXT NOT NULL DEFAULT '',
+    health_json        TEXT NOT NULL DEFAULT '',
+    health_at          TEXT NOT NULL DEFAULT '',
     created_at         TEXT NOT NULL
 );
 
@@ -78,10 +83,60 @@ CREATE TABLE IF NOT EXISTS questions (
     image_url     TEXT,
     status        TEXT NOT NULL DEFAULT 'active',
     source        TEXT NOT NULL DEFAULT 'builtin',
+    chapter       TEXT NOT NULL DEFAULT '',
+    topic         TEXT NOT NULL DEFAULT '',
+    stars         INTEGER NOT NULL DEFAULT 3,
     created_at    TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_questions_scope ON questions(grade, subject, status);
+
+-- 题组：把若干道题组织成一个可整体下发、整体复用的学习单元。
+-- family_id 为空表示内置/运营题组，所有家庭可见；group_size 与 pass_ratio 是
+-- 参考 StudyOnTV「每组题量 / 答对比例」的按组闯关口径，供后续按组结算使用。
+CREATE TABLE IF NOT EXISTS question_groups (
+    id           TEXT PRIMARY KEY,
+    family_id    TEXT,
+    name         TEXT NOT NULL,
+    subject      TEXT NOT NULL DEFAULT '',
+    grade        INTEGER NOT NULL DEFAULT 0,
+    chapter      TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    group_size   INTEGER NOT NULL DEFAULT 5,
+    pass_ratio   REAL NOT NULL DEFAULT 0.6,
+    source       TEXT NOT NULL DEFAULT 'manual',
+    status       TEXT NOT NULL DEFAULT 'active',
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_groups_scope ON question_groups(family_id, status, grade, subject);
+
+-- 组内题目按 position 固定顺序；同一题在同一组内只出现一次。
+CREATE TABLE IF NOT EXISTS question_group_items (
+    group_id    TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    position    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (group_id, question_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_group_items_order ON question_group_items(group_id, position);
+
+-- AI 出题草稿：生成结果绝不直接进正式题库，先落草稿由家长/运营审核。
+-- payload_json 存规范化后的单题，review_json 存审题结论，status 决定能否审批。
+CREATE TABLE IF NOT EXISTS ai_drafts (
+    id           TEXT PRIMARY KEY,
+    family_id    TEXT,
+    batch_id     TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    review_json  TEXT NOT NULL DEFAULT '{}',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    group_id     TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_scope ON ai_drafts(family_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_batch ON ai_drafts(batch_id);
 
 CREATE TABLE IF NOT EXISTS device_configs (
     device_id            TEXT PRIMARY KEY,
@@ -99,6 +154,10 @@ CREATE TABLE IF NOT EXISTS device_configs (
     offline_rules_json   TEXT NOT NULL,
     penalty_json         TEXT NOT NULL,
     pinned_question_id   TEXT,
+    question_group_id    TEXT NOT NULL DEFAULT '',
+    group_size           INTEGER NOT NULL DEFAULT 5,
+    pass_ratio           REAL NOT NULL DEFAULT 0.6,
+    study_plan_json      TEXT NOT NULL DEFAULT '',
     version              INTEGER NOT NULL DEFAULT 1,
     updated_at           TEXT NOT NULL
 );
@@ -127,7 +186,10 @@ CREATE TABLE IF NOT EXISTS question_serves (
     question_id    TEXT NOT NULL,
     correct_index  INTEGER NOT NULL,
     served_at      TEXT NOT NULL,
-    consumed_at    TEXT
+    consumed_at    TEXT,
+    -- 出题语境：normal(组任务) / practice(加练池) / review(间隔重复)。
+    -- 判分时回查，避免客户端把加练题报成普通题来提前领奖。
+    context        TEXT NOT NULL DEFAULT 'normal'
 );
 
 CREATE INDEX IF NOT EXISTS idx_serves_device ON question_serves(device_id, served_at);
@@ -274,4 +336,103 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_attempts_time ON attempts(answered_at);
 CREATE INDEX IF NOT EXISTS idx_wrong_child ON wrong_questions(child_id, status);
 CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(device_id, created_at DESC);
+
+-- 学习计划：参考 StudyOnTV「每天最多几组 / 累计加练池 / 间隔重复 / 星级奖励」。
+-- 所有状态按 child_id 维度保存，跨设备、跨重启延续；每日进度以 usage_date
+-- （Asia/Shanghai 自然日）为主键，天然零点重置，加练池与熟练度则不放日期，跨天保留。
+CREATE TABLE IF NOT EXISTS study_days (
+    child_id           TEXT NOT NULL,
+    usage_date         TEXT NOT NULL,
+    groups_target      INTEGER NOT NULL DEFAULT 0,
+    groups_done        INTEGER NOT NULL DEFAULT 0,
+    groups_passed      INTEGER NOT NULL DEFAULT 0,
+    questions_answered INTEGER NOT NULL DEFAULT 0,
+    questions_correct  INTEGER NOT NULL DEFAULT 0,
+    reward_minutes     INTEGER NOT NULL DEFAULT 0,
+    updated_at         TEXT NOT NULL,
+    PRIMARY KEY (child_id, usage_date)
+);
+
+-- 一组一任务：规则（题量/答对比例/奖励）在开始时固定，中途改配置不影响已答的组。
+CREATE TABLE IF NOT EXISTS study_tasks (
+    id               TEXT PRIMARY KEY,
+    child_id         TEXT NOT NULL,
+    usage_date       TEXT NOT NULL,
+    seq              INTEGER NOT NULL,
+    group_id         TEXT NOT NULL DEFAULT '',
+    size             INTEGER NOT NULL,
+    required_correct INTEGER NOT NULL,
+    answered         INTEGER NOT NULL DEFAULT 0,
+    correct          INTEGER NOT NULL DEFAULT 0,
+    reward_minutes   INTEGER NOT NULL DEFAULT 0,
+    status           TEXT NOT NULL DEFAULT 'active',
+    created_at       TEXT NOT NULL,
+    completed_at     TEXT,
+    UNIQUE (child_id, usage_date, seq)
+);
+
+-- 加练池：每累计答错 N 题增加 M 道待做；答对一道扣一道；跨天与重启不清零。
+CREATE TABLE IF NOT EXISTS study_practice_pool (
+    child_id    TEXT PRIMARY KEY,
+    pending     INTEGER NOT NULL DEFAULT 0,
+    wrong_accum INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL
+);
+
+-- SM-2 简化熟练度：level 0 初始，答对后 1 天 / 6 天 / 逐级翻倍，答错回落 10 分钟。
+CREATE TABLE IF NOT EXISTS question_reviews (
+    child_id     TEXT NOT NULL,
+    question_id  TEXT NOT NULL,
+    level        INTEGER NOT NULL DEFAULT 0,
+    due_at       TEXT NOT NULL,
+    review_count INTEGER NOT NULL DEFAULT 0,
+    last_correct INTEGER NOT NULL DEFAULT 0,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (child_id, question_id)
+);
+
+-- 奖励领取记录：同一组任务只能领一次，重复提交不会重复发放时长。
+CREATE TABLE IF NOT EXISTS study_rewards (
+    id          TEXT PRIMARY KEY,
+    child_id    TEXT NOT NULL,
+    usage_date  TEXT NOT NULL,
+    task_id     TEXT NOT NULL,
+    minutes     INTEGER NOT NULL,
+    claimed_at  TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    UNIQUE (child_id, usage_date, task_id)
+);
+
+-- 结算幂等账本：TV 弱网重发同一条作答时，InsertAttempt 会回放旧结果，
+-- 学习计划侧也必须只结算一次，否则加练池和奖励会被重复扣/发。
+CREATE TABLE IF NOT EXISTS study_answer_ledger (
+    attempt_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reviews_due ON question_reviews(child_id, due_at);
+CREATE INDEX IF NOT EXISTS idx_study_tasks_day ON study_tasks(child_id, usage_date, seq);
+CREATE INDEX IF NOT EXISTS idx_study_rewards_day ON study_rewards(child_id, usage_date);
+
+-- TV 客户端版本发布：运营在后台登记，家长端/设备端只读最新版。
+-- 借鉴 StudyOnTV「检查更新 / 普通提示 / [force] 强制更新 / 下载前校验」，
+-- 本项目是云端多家庭，发布源必须是自家服务端，不让设备直连第三方 CDN。
+-- status: published 已发布 / draft 草稿 / retired 已下线。
+CREATE TABLE IF NOT EXISTS app_releases (
+    id            TEXT PRIMARY KEY,
+    platform      TEXT NOT NULL DEFAULT 'tv',
+    version       TEXT NOT NULL,
+    version_code  INTEGER NOT NULL DEFAULT 0,
+    notes         TEXT NOT NULL DEFAULT '',
+    force_update  INTEGER NOT NULL DEFAULT 0,
+    download_url  TEXT NOT NULL DEFAULT '',
+    sha256        TEXT NOT NULL DEFAULT '',
+    min_sdk       INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'published',
+    published_at  TEXT NOT NULL DEFAULT '',
+    created_by    TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_releases_lookup ON app_releases(platform, status, version_code DESC);
 

@@ -142,6 +142,7 @@ func (h *Handler) adminDevices(c *gin.Context) {
 			"device":      item.Device,
 			"family_name": item.FamilyName,
 			"online":      h.hub.Online(item.ID),
+			"profile":     h.deviceProfileView(item.ID),
 		})
 	}
 	ok(c, gin.H{"items": views, "total": total, "page": page, "page_size": pageSize})

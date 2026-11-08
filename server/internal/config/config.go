@@ -54,7 +54,33 @@ type Config struct {
 	PayEncodingAESKey string
 	// PayBaseURL 默认走微信官方域名，留出覆盖口子便于本地 mock 与故障切换。
 	PayBaseURL string
+
+	// AI 出题 / 审题（OpenAI 兼容接口，DeepSeek 为默认预设）。
+	// API Key 只从环境变量注入，绝不写进数据库、日志或任何接口响应。
+	// 留空时相关接口返回明确的「未配置」错误，不会静默降级成假数据。
+	DeepSeekAPIKey  string
+	DeepSeekBaseURL string
+	DeepSeekModel   string
+	AITimeoutSec    int
+
+	// TLS 证书与私钥路径。两者都留空时仍按 HTTP 启动，与历史行为完全一致。
+	// 之所以需要这一项：iOS 原生 App 的 ATS 默认拒绝对明文 HTTP 域名的请求，
+	// PWA 的 Service Worker 也只在 HTTPS 下可用，所以「上 iOS」绕不开 TLS。
+	TLSCert string
+	TLSKey  string
 }
+
+// TLSEnabled 表示已同时提供证书与私钥，进程应以 HTTPS 启动。
+func (c Config) TLSEnabled() bool { return c.TLSCert != "" && c.TLSKey != "" }
+
+// TLSMisconfigured 表示证书与私钥只配了一半。这种情况必须拒绝启动：
+// 否则运维会以为已开启 HTTPS，实际仍在明文传输家长令牌与设备凭据。
+func (c Config) TLSMisconfigured() bool {
+	return (c.TLSCert == "") != (c.TLSKey == "")
+}
+
+// AIReady 判断 AI 出题/审题是否可用；未配置 Key 时所有生成接口一律拒绝。
+func (c Config) AIReady() bool { return c.DeepSeekAPIKey != "" }
 
 // PayReady 判断虚拟支付是否已具备可用配置：缺任何一项都不开放下单。
 func (c Config) PayReady() bool {
@@ -108,6 +134,14 @@ func Load() Config {
 		PayNotifyToken:    env("KIDSLOCK_PAY_NOTIFY_TOKEN", ""),
 		PayEncodingAESKey: env("KIDSLOCK_PAY_AEK", ""),
 		PayBaseURL:        env("KIDSLOCK_PAY_BASEURL", ""),
+
+		DeepSeekAPIKey:  env("KIDSLOCK_DEEPSEEK_API_KEY", ""),
+		DeepSeekBaseURL: env("KIDSLOCK_DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+		DeepSeekModel:   env("KIDSLOCK_DEEPSEEK_MODEL", "deepseek-chat"),
+		AITimeoutSec:    envInt("KIDSLOCK_AI_TIMEOUT_SECONDS", 90),
+
+		TLSCert: env("KIDSLOCK_TLS_CERT", ""),
+		TLSKey:  env("KIDSLOCK_TLS_KEY", ""),
 	}
 }
 

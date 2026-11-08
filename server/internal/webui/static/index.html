@@ -66,7 +66,11 @@
         <button class="nav-item" data-view="users"><svg class="ico"><use href="#i-users"/></svg><span>用户</span></button>
         <button class="nav-item" data-view="families"><svg class="ico"><use href="#i-home"/></svg><span>家庭</span></button>
         <button class="nav-item" data-view="devices"><svg class="ico"><use href="#i-monitor"/></svg><span>设备</span></button>
+        <button class="nav-item" data-view="releases"><svg class="ico"><use href="#i-monitor"/></svg><span>版本发布</span></button>
         <button class="nav-item" data-view="questions"><svg class="ico"><use href="#i-book"/></svg><span>题库</span></button>
+        <button class="nav-item" data-view="groups"><svg class="ico"><use href="#i-book"/></svg><span>题组</span></button>
+        <button class="nav-item" data-view="ai"><svg class="ico"><use href="#i-plus"/></svg><span>AI 出题</span></button>
+        <button class="nav-item" data-view="study"><svg class="ico"><use href="#i-grid"/></svg><span>学习计划</span></button>
         <button class="nav-item" data-view="orders"><svg class="ico"><use href="#i-receipt"/></svg><span>订单</span></button>
         <button class="nav-item" data-view="audits"><svg class="ico"><use href="#i-list"/></svg><span>审计日志</span></button>
       </nav>
@@ -256,12 +260,33 @@
         </div>
         <div class="panel table-panel">
           <table class="data-table">
-            <thead><tr><th>设备</th><th>型号</th><th>所属家庭</th><th>在线</th><th>绑定状态</th><th>最近活跃</th><th>创建时间</th></tr></thead>
+            <thead><tr><th>设备</th><th>型号</th><th>所属家庭</th><th>在线</th><th>TV 版本 / 系统</th><th>管控能力</th><th>绑定状态</th><th>最近活跃</th><th>创建时间</th></tr></thead>
             <tbody id="devicesBody"></tbody>
           </table>
           <div class="table-state" id="devicesState" hidden></div>
         </div>
         <div class="pager" id="devicesPager"></div>
+      </section>
+
+      <section class="view" id="view-releases" hidden>
+        <div class="toolbar">
+          <select id="releasesPlatform" class="select" style="min-width:160px;">
+            <option value="">全部平台</option>
+            <option value="tv">TV</option>
+            <option value="mobile">手机 / 平板</option>
+          </select>
+          <button class="btn btn-primary btn-sm" data-reload="releases">刷新</button>
+          <span class="toolbar-spacer"></span>
+          <button class="btn btn-primary btn-sm" id="createReleaseBtn">发布新版本</button>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>平台</th><th>版本</th><th>版本码</th><th>状态</th><th>强制更新</th><th>最低 SDK</th><th>更新说明</th><th>发布时间</th><th>操作</th></tr></thead>
+            <tbody id="releasesBody"></tbody>
+          </table>
+          <div class="table-state" id="releasesState" hidden></div>
+        </div>
+        <p class="form-hint" style="margin-top:12px;">家长端与 TV 端只会看到「已发布」的最高版本；下线版本保留历史，不物理删除。填写安装包地址时必须同时给出 SHA-256，供客户端下载后校验。</p>
       </section>
 
       <section class="view" id="view-questions" hidden>
@@ -313,6 +338,175 @@
           <div class="table-state" id="questionsState" hidden></div>
         </div>
         <div class="pager" id="questionsPager"></div>
+      </section>
+
+      <section class="view" id="view-groups" hidden>
+        <div class="toolbar">
+          <div class="search">
+            <svg class="ico"><use href="#i-search"/></svg>
+            <input id="groupsSearch" placeholder="搜索题组名称或章节" autocomplete="off">
+          </div>
+          <select id="groupsSubject" class="select">
+            <option value="">全部科目</option>
+            <option value="math">数学</option><option value="pinyin">拼音</option>
+            <option value="english">英语</option><option value="poetry">古诗</option>
+            <option value="chinese">语文</option><option value="physics">物理</option>
+            <option value="ethics">道德与法治</option><option value="history">历史</option>
+            <option value="geography">地理</option><option value="biology">生物</option>
+          </select>
+          <select id="groupsGrade" class="select">
+            <option value="">全部年级</option>
+            <option value="0">幼儿</option><option value="1">一年级</option>
+            <option value="2">二年级</option><option value="3">三年级</option>
+            <option value="4">四年级</option><option value="5">五年级</option>
+            <option value="6">六年级</option><option value="7">初一</option>
+            <option value="8">初二（八上）</option><option value="9">初三</option>
+          </select>
+          <button class="btn btn-primary btn-sm" data-reload="groups">查询</button>
+          <span class="toolbar-spacer"></span>
+          <button class="btn btn-primary btn-sm" id="createGroupBtn"><svg class="ico"><use href="#i-plus"/></svg>新建题组</button>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>题组</th><th>科目 / 年级</th><th>题目数</th><th>每组题量</th><th>答对比例</th><th>来源</th><th class="col-actions">操作</th></tr></thead>
+            <tbody id="groupsBody"></tbody>
+          </table>
+          <div class="table-state" id="groupsState" hidden></div>
+        </div>
+        <div class="pager" id="groupsPager"></div>
+      </section>
+
+      <section class="view" id="view-ai" hidden>
+        <div class="panel" style="padding:18px 20px; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+            <strong style="font-size:15px;">AI 出题与审题</strong>
+            <span id="aiStatusBadge"></span>
+            <span class="toolbar-spacer"></span>
+            <span class="form-hint" id="aiModelHint"></span>
+          </div>
+          <p class="form-hint" id="aiNotice" style="margin:0 0 16px;"></p>
+          <div class="form-row">
+            <label class="field"><span>科目</span><select id="aiSubject" class="select">
+              <option value="chinese">语文</option><option value="math">数学</option>
+              <option value="english">英语</option><option value="physics">物理</option>
+              <option value="ethics">道德与法治</option><option value="history">历史</option>
+              <option value="geography">地理</option><option value="biology">生物</option>
+              <option value="pinyin">拼音</option><option value="poetry">古诗</option>
+            </select></label>
+            <label class="field"><span>年级</span><select id="aiGrade" class="select">
+              <option value="7">初一</option><option value="8" selected>初二（八上）</option>
+              <option value="9">初三</option><option value="1">一年级</option>
+              <option value="2">二年级</option><option value="3">三年级</option>
+              <option value="4">四年级</option><option value="5">五年级</option>
+              <option value="6">六年级</option>
+            </select></label>
+            <label class="field"><span>难度</span><select id="aiDifficulty" class="select">
+              <option value="easy">简单</option><option value="normal" selected>普通</option>
+              <option value="hard">较难</option>
+            </select></label>
+            <label class="field"><span>题目数量（1-20）</span><input id="aiCount" type="number" min="1" max="20" value="5"></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span>章节</span><input id="aiChapter" placeholder="如：第一章 有理数" autocomplete="off"></label>
+            <label class="field"><span>知识点</span><input id="aiTopic" placeholder="如：绝对值" autocomplete="off"></label>
+            <label class="field"><span>审批后加入题组</span><select id="aiGroup" class="select"><option value="">不加入</option></select></label>
+            <label class="field"><span>生成后 AI 审题</span><select id="aiReview" class="select">
+              <option value="1">是（推荐）</option><option value="0">否</option>
+            </select></label>
+          </div>
+          <div class="row-actions" style="align-items:center; gap:12px;">
+            <button class="btn btn-primary btn-sm" id="aiGenerateBtn">生成草稿</button>
+            <span class="form-hint" style="margin:0;">生成结果只进待审草稿，审核通过后才会进入题库。</span>
+          </div>
+        </div>
+        <div class="toolbar">
+          <select id="aiDraftStatus" class="select" style="max-width:180px;">
+            <option value="pending">待审核</option><option value="approved">已通过</option>
+            <option value="rejected">已驳回</option><option value="">全部</option>
+          </select>
+          <button class="btn btn-primary btn-sm" data-reload="ai">查询</button>
+          <span class="toolbar-spacer"></span>
+          <span class="form-hint" id="aiApproveHint" style="margin:0;">通过时可加入上方选择的题组</span>
+        </div>
+        <div class="panel table-panel">
+          <table class="data-table">
+            <thead><tr><th>题干</th><th>科目 / 年级</th><th>AI 审题</th><th>状态</th><th class="col-actions">操作</th></tr></thead>
+            <tbody id="aiBody"></tbody>
+          </table>
+          <div class="table-state" id="aiState" hidden></div>
+        </div>
+        <div class="pager" id="aiPager"></div>
+      </section>
+
+      <section class="view" id="view-study" hidden>
+        <div class="toolbar">
+          <select id="studyDevice" class="select" style="min-width:220px;"><option value="">选择设备</option></select>
+          <select id="studyChild" class="select" style="min-width:180px;"><option value="">选择孩子</option></select>
+          <button class="btn btn-primary btn-sm" data-reload="study">刷新</button>
+          <span class="toolbar-spacer"></span>
+          <span class="form-hint" id="studyMeta"></span>
+        </div>
+
+        <div class="panel" style="padding:18px 20px; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+            <strong style="font-size:15px;">今日学习计划</strong>
+            <span id="studyModeBadge"></span>
+            <span class="toolbar-spacer"></span>
+            <span class="form-hint" id="studyDate"></span>
+          </div>
+          <div id="studySummary" class="stat-grid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px;"></div>
+          <p class="form-hint" style="margin:14px 0 0;">规则参考 StudyOnTV 的按组闯关：每日组数、每组题量与答对比例在任务开始时固定；加练池跨天保留，普通任务通过并清完加练池后才发放时长奖励。</p>
+        </div>
+
+        <div class="panel" style="padding:18px 20px; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px;">
+            <strong style="font-size:15px;">学习计划规则</strong>
+            <span class="toolbar-spacer"></span>
+            <span class="form-hint">保存后立即推送给该设备；已开始的组仍用旧规则。</span>
+          </div>
+          <form id="studyForm">
+            <div class="form-row">
+              <label class="field"><span>玩法</span><select id="studyMode" class="select">
+                <option value="free">自由练习（关闭学习计划）</option>
+                <option value="streak">连续答对</option>
+                <option value="group">按组闯关</option>
+              </select></label>
+              <label class="field"><span>每天最多几组</span><input id="studyDailyGroups" type="number" min="1" max="20" value="3"></label>
+              <label class="field"><span>每组题量</span><input id="studyGroupSize" type="number" min="1" max="20" value="5"></label>
+              <label class="field"><span>答对比例（0-1）</span><input id="studyPassRatio" type="number" min="0.1" max="1" step="0.05" value="0.6"></label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>累计答错 N 题触发加练（0 关闭）</span><input id="studyWrongThreshold" type="number" min="0" max="50" value="0"></label>
+              <label class="field"><span>每次增加 M 道加练题</span><input id="studyAddCount" type="number" min="1" max="10" value="1"></label>
+              <label class="field"><span>每组固定奖励（分钟）</span><input id="studyGroupReward" type="number" min="0" max="120" value="10"></label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>1 星奖励（分钟）</span><input id="studyStar1" type="number" min="0" max="60" value="1"></label>
+              <label class="field"><span>2 星</span><input id="studyStar2" type="number" min="0" max="60" value="2"></label>
+              <label class="field"><span>3 星</span><input id="studyStar3" type="number" min="0" max="60" value="3"></label>
+              <label class="field"><span>4 星</span><input id="studyStar4" type="number" min="0" max="60" value="4"></label>
+              <label class="field"><span>5 星</span><input id="studyStar5" type="number" min="0" max="60" value="5"></label>
+            </div>
+            <div class="form-row" style="align-items:center; gap:20px;">
+              <label style="display:flex; align-items:center; gap:8px;"><input id="studySpaced" type="checkbox"> 开启间隔重复复习（SM-2 简化：1 天 → 6 天 → 逐级延长，答错 10 分钟后重练）</label>
+              <label style="display:flex; align-items:center; gap:8px;"><input id="studyStarReward" type="checkbox"> 按题目星级奖励时长（关闭则用每组固定奖励）</label>
+              <label style="display:flex; align-items:center; gap:8px;"><input id="studyEnforce" type="checkbox"> 做完每日组数上限即停止出题（旧版 TV 请勿开启）</label>
+            </div>
+            <div style="margin-top:14px; display:flex; gap:10px;">
+              <button class="btn btn-primary btn-sm" type="submit">保存规则</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="studyResetBtn">恢复当前配置</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel table-panel">
+          <div class="panel-head" style="padding:14px 18px;"><strong style="font-size:14px;">间隔重复复习排期</strong></div>
+          <table class="data-table">
+            <thead><tr><th>题目 ID</th><th>熟练度</th><th>下次复习</th><th>已复习次数</th><th>上次结果</th></tr></thead>
+            <tbody id="studyReviewBody"></tbody>
+          </table>
+          <div class="table-state" id="studyReviewState" hidden></div>
+        </div>
       </section>
 
       <section class="view" id="view-orders" hidden>
@@ -497,6 +691,102 @@
         <button type="button" class="btn btn-danger" id="refundSubmitBtn">确认退款</button>
       </div>
     </div>
+  </div>
+
+  <div class="modal" id="groupModal" hidden>
+    <div class="modal-backdrop" data-close="groupModal"></div>
+    <form class="modal-card" id="groupForm">
+      <div class="modal-head">
+        <div><p class="page-kicker">QUESTION GROUPS</p><h2 id="groupModalTitle">新建题组</h2></div>
+        <button type="button" class="icon-btn" data-close="groupModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="field"><span>题组名称</span><input id="gName" required maxlength="60" placeholder="如：八上数学·第一章"></label>
+          <label class="field"><span>科目</span><select id="gSubject" class="select">
+            <option value="">不限</option><option value="math">数学</option>
+            <option value="chinese">语文</option><option value="english">英语</option>
+            <option value="physics">物理</option><option value="ethics">道德与法治</option>
+            <option value="history">历史</option><option value="geography">地理</option>
+            <option value="biology">生物</option><option value="pinyin">拼音</option><option value="poetry">古诗</option>
+          </select></label>
+          <label class="field"><span>年级</span><select id="gGrade" class="select">
+            <option value="0">幼儿</option><option value="1">一年级</option><option value="2">二年级</option>
+            <option value="3">三年级</option><option value="4">四年级</option><option value="5">五年级</option>
+            <option value="6">六年级</option><option value="7">初一</option>
+            <option value="8" selected>初二（八上）</option><option value="9">初三</option>
+          </select></label>
+          <label class="field"><span>章节</span><input id="gChapter" maxlength="60" placeholder="选填"></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>每组题量</span><input id="gSize" type="number" min="1" max="20" value="5"></label>
+          <label class="field"><span>答对比例</span><input id="gRatio" type="number" min="0.1" max="1" step="0.1" value="0.6"></label>
+        </div>
+        <label class="field"><span>说明</span><textarea id="gDescription" rows="2" maxlength="200" placeholder="选填，说明这组题的用途"></textarea></label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="groupModal">取消</button>
+        <button type="submit" class="btn btn-primary">保存题组</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="modal" id="groupDetailModal" hidden>
+    <div class="modal-backdrop" data-close="groupDetailModal"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><p class="page-kicker">GROUP DETAIL</p><h2 id="groupDetailTitle">题组详情</h2></div>
+        <button type="button" class="icon-btn" data-close="groupDetailModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint" id="groupDetailMeta"></p>
+        <div class="toolbar" style="padding-left:0; gap:8px;">
+          <input id="groupAddIds" placeholder="粘贴题目 ID，多个用逗号分隔" autocomplete="off" style="max-width:340px;">
+          <button type="button" class="btn btn-primary btn-sm" id="groupAddBtn">加入题组</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="groupRefreshBtn">刷新</button>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>题干</th><th>科目 / 年级</th><th class="col-actions">操作</th></tr></thead>
+          <tbody id="groupItemsBody"></tbody>
+        </table>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-ghost" data-close="groupDetailModal">关闭</button></div>
+    </div>
+  </div>
+
+  <div class="modal" id="releaseModal" hidden>
+    <div class="modal-backdrop" data-close="releaseModal"></div>
+    <form class="modal-card" id="releaseForm">
+      <div class="modal-head">
+        <div><p class="page-kicker">APP RELEASES</p><h2 id="releaseModalTitle">发布新版本</h2></div>
+        <button type="button" class="icon-btn" data-close="releaseModal" aria-label="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <label class="field"><span>平台</span><select id="rPlatform" class="select">
+            <option value="tv">TV</option><option value="mobile">手机 / 平板</option>
+          </select></label>
+          <label class="field"><span>版本号</span><input id="rVersion" required maxlength="32" placeholder="如：1.2.0"></label>
+          <label class="field"><span>版本码</span><input id="rVersionCode" type="number" min="0" max="1000000" value="1"></label>
+          <label class="field"><span>状态</span><select id="rStatus" class="select">
+            <option value="published">已发布</option><option value="draft">草稿</option><option value="retired">已下线</option>
+          </select></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>强制更新</span><select id="rForce" class="select">
+            <option value="0">否</option><option value="1">是（[force]）</option>
+          </select></label>
+          <label class="field"><span>最低 SDK</span><input id="rMinSDK" type="number" min="0" max="40" value="0"></label>
+        </div>
+        <label class="field"><span>安装包地址（https）</span><input id="rUrl" maxlength="500" placeholder="https://.../kidslock-tv-1.2.0.apk"></label>
+        <label class="field"><span>SHA-256 校验值</span><input id="rSha" maxlength="64" placeholder="64 位十六进制，填写下载地址时必填"></label>
+        <label class="field"><span>更新说明</span><textarea id="rNotes" rows="3" maxlength="2000" placeholder="每行一条；强制更新请在服务端勾选「是」"></textarea></label>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close="releaseModal">取消</button>
+        <button type="submit" class="btn btn-primary">保存版本</button>
+      </div>
+    </form>
   </div>
 
   <div class="modal" id="confirmModal" hidden>

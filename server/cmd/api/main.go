@@ -25,6 +25,10 @@ func main() {
 	if cfg.AdminDefaultCred {
 		log.Printf("WARNING: admin credentials use dev defaults (%s/%s); this must never reach a public server", cfg.AdminUser, cfg.AdminPassword)
 	}
+	// 证书/私钥必须成对出现：只配一半时拒绝启动，避免「以为开了 HTTPS」。
+	if cfg.TLSMisconfigured() {
+		log.Fatalf("KIDSLOCK_TLS_CERT and KIDSLOCK_TLS_KEY must be set together (one of them is empty)")
+	}
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
@@ -93,8 +97,20 @@ func main() {
 	if !cfg.EnforceEntitlements {
 		log.Printf("NOTICE: M2 free pilot mode - Pro feature gates are disabled; set KIDSLOCK_ENTITLEMENTS_ENFORCE=true after WeChat pay is wired")
 	}
-	log.Printf("kidslock server listening on %s (db=%s, admin=/admin/)", cfg.Addr, cfg.DBPath)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("listen: %v", err)
+	scheme := "http"
+	if cfg.TLSEnabled() {
+		scheme = "https"
+	}
+	log.Printf("kidslock server listening on %s (%s, db=%s, admin=/admin/)", cfg.Addr, scheme, cfg.DBPath)
+	// TLS 打开时监听同一地址的 HTTPS：iOS ATS 与 PWA Service Worker 都要求 TLS。
+	// 未配置证书时继续走明文 HTTP，历史部署与小程序不受影响。
+	serveErr := error(nil)
+	if cfg.TLSEnabled() {
+		serveErr = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+	} else {
+		serveErr = srv.ListenAndServe()
+	}
+	if serveErr != nil && serveErr != http.ErrServerClosed {
+		log.Fatalf("listen: %v", serveErr)
 	}
 }

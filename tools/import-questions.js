@@ -123,6 +123,7 @@ function toSQL(bank) {
     '-- 幂等：按题目 ID 使用 INSERT OR IGNORE，重复执行不会新增或覆盖已有题目；',
     '--       末尾的年级迁移只命中旧值 grade=7 的内置题，重复执行无副作用。',
     '-- 用法：先备份数据库，再执行 sqlite3 <数据库文件> < 本文件',
+    '-- 前置：目标库需已由新版服务启动过一次（补出 chapter/topic/stars 列与题组、学习计划相关表）。',
     'BEGIN;',
   ];
   for (const q of questions) {
@@ -136,13 +137,35 @@ function toSQL(bank) {
       sqlString(JSON.stringify({ correct_index: q.correct_index })),
       sqlString(q.explanation),
       sqlString(q.difficulty),
+      sqlString(q.chapter || ''),
+      sqlString(q.topic || ''),
+      q.difficulty === 'easy' ? 2 : q.difficulty === 'hard' ? 4 : 3,
       sqlString('active'),
       sqlString('builtin'),
       "strftime('%Y-%m-%dT%H:%M:%SZ','now')",
     ].join(', ');
     lines.push(
-      'INSERT OR IGNORE INTO questions (id, subject, grade, type, stem, options_json, answer_json, explanation, difficulty, status, source, created_at)',
+      'INSERT OR IGNORE INTO questions (id, subject, grade, type, stem, options_json, answer_json, explanation, difficulty, chapter, topic, stars, status, source, created_at)',
       `VALUES (${values});`,
+    );
+  }
+  // 已存在的老库行没有章节字段，补写后才能按章节自动成组；只补空值，不覆盖人工编辑。
+  // 目标库需先由新版服务启动过一次以补齐 chapter/topic 列（migrate 的 ensureColumns）。
+  lines.push('-- 章节补写：题组按「科目 + 章节」自动组建，老库行缺章节时在此补齐。');
+  for (const q of questions) {
+    if (!q.chapter && !q.topic) continue;
+    lines.push(
+      `UPDATE questions SET chapter = ${sqlString(q.chapter || '')}, topic = ${sqlString(q.topic || '')} ` +
+      `WHERE id = ${sqlString(q.id)} AND source = 'builtin' AND chapter = '';`,
+    );
+  }
+  // 老库补列后的内置题 stars 落在默认 3；按难度补写到 2/4，家长改过的星级不动。
+  lines.push('-- 星级补写：按难度给内置题标 2/3/4 星，供差异化时长奖励使用。');
+  for (const q of questions) {
+    const stars = q.difficulty === 'easy' ? 2 : q.difficulty === 'hard' ? 4 : 3;
+    if (stars === 3) continue;
+    lines.push(
+      `UPDATE questions SET stars = ${stars} WHERE id = ${sqlString(q.id)} AND source = 'builtin' AND stars = 3;`,
     );
   }
   // 旧版把初中统一记作 grade=7，八上题也挂在 7；拆分年级后校正到题库顶层 grade（初二 = 8）。

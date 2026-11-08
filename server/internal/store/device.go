@@ -241,30 +241,31 @@ func (s *Store) ConsumeIssuedToken(id string) (string, error) {
 func (s *Store) Config(deviceID string) (*Config, error) {
 	var (
 		cfg                                   Config
-		subjects, offline, penalty            string
+		subjects, offline, penalty, studyPlan string
 		showExp, wrongRev, cooldown, wrongRed int
 		pinned                                sql.NullString
 	)
 	err := s.DB.QueryRow(`SELECT unlock_minutes, daily_limit_minutes, subjects_json, show_timer, difficulty, show_explanation,
 		wrong_review, cooldown, required_correct, wrong_reduction, mastery_threshold, offline_rules_json,
-		penalty_json, pinned_question_id, version, updated_at FROM device_configs WHERE device_id = ?`, deviceID).
+		penalty_json, pinned_question_id, question_group_id, group_size, pass_ratio, study_plan_json,
+		version, updated_at FROM device_configs WHERE device_id = ?`, deviceID).
 		Scan(&cfg.UnlockMinutes, &cfg.DailyLimitMinutes, &subjects, &cfg.ShowTimer, &cfg.Difficulty, &showExp, &wrongRev, &cooldown,
-			&cfg.RequiredCorrect, &wrongRed, &cfg.MasteryThreshold, &offline, &penalty, &pinned, &cfg.Version, &cfg.UpdatedAt)
+			&cfg.RequiredCorrect, &wrongRed, &cfg.MasteryThreshold, &offline, &penalty, &pinned,
+			&cfg.QuestionGroupID, &cfg.GroupSize, &cfg.PassRatio, &studyPlan,
+			&cfg.Version, &cfg.UpdatedAt)
 	if err == sql.ErrNoRows {
 		cfg = DefaultConfig()
 		cfg.UpdatedAt = TS(Now())
 		if _, err := s.DB.Exec(`INSERT INTO device_configs (device_id, unlock_minutes, daily_limit_minutes, subjects_json,
 			show_timer, show_explanation, wrong_review, cooldown, required_correct, wrong_reduction, mastery_threshold,
-			offline_rules_json, penalty_json, version, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			offline_rules_json, penalty_json, question_group_id, group_size, pass_ratio, version, updated_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			deviceID, cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer,
 			boolInt(cfg.ShowExplanation), boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect,
 			boolInt(cfg.WrongReduction), cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty),
-			cfg.Version, cfg.UpdatedAt); err != nil {
+			cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, cfg.Version, cfg.UpdatedAt); err != nil {
 			return nil, err
 		}
-		cfg.Subjects = DefaultConfig().Subjects
-		cfg.OfflineRules = DefaultConfig().OfflineRules
-		cfg.Penalty = DefaultConfig().Penalty
 		return &cfg, nil
 	}
 	if err != nil {
@@ -273,12 +274,27 @@ func (s *Store) Config(deviceID string) (*Config, error) {
 	_ = json.Unmarshal([]byte(subjects), &cfg.Subjects)
 	_ = json.Unmarshal([]byte(offline), &cfg.OfflineRules)
 	_ = json.Unmarshal([]byte(penalty), &cfg.Penalty)
+	cfg.StudyPlan = DefaultStudyPlan()
+	if studyPlan != "" {
+		var parsed StudyPlan
+		if json.Unmarshal([]byte(studyPlan), &parsed) == nil {
+			cfg.StudyPlan = parsed
+		}
+	}
+	cfg.StudyPlan.Normalize()
 	cfg.ShowExplanation = showExp == 1
 	cfg.WrongReview = wrongRev == 1
 	cfg.Cooldown = cooldown == 1
 	cfg.WrongReduction = wrongRed == 1
 	if pinned.Valid {
 		cfg.PinnedQuestionID = pinned.String
+	}
+	// 老库补列前的行可能带 0 值，读出来后归一到默认口径，避免按组下发 0 题。
+	if cfg.GroupSize <= 0 {
+		cfg.GroupSize = 5
+	}
+	if cfg.PassRatio <= 0 || cfg.PassRatio > 1 {
+		cfg.PassRatio = 0.6
 	}
 	return &cfg, nil
 }
@@ -302,10 +318,12 @@ func (s *Store) SaveConfig(deviceID string, cfg *Config) error {
 	res, err := s.DB.Exec(`UPDATE device_configs SET unlock_minutes = ?, daily_limit_minutes = ?, subjects_json = ?,
 		show_timer = ?, difficulty = ?, show_explanation = ?, wrong_review = ?, cooldown = ?, required_correct = ?,
 		wrong_reduction = ?, mastery_threshold = ?, offline_rules_json = ?, penalty_json = ?, pinned_question_id = ?,
+		question_group_id = ?, group_size = ?, pass_ratio = ?, study_plan_json = ?,
 		version = ?, updated_at = ? WHERE device_id = ? AND version = ?`,
 		cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer, cfg.Difficulty, boolInt(cfg.ShowExplanation),
 		boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect, boolInt(cfg.WrongReduction),
-		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned, cfg.Version, cfg.UpdatedAt, deviceID, expected)
+		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned,
+		cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, mustJSON(cfg.StudyPlan), cfg.Version, cfg.UpdatedAt, deviceID, expected)
 	if err != nil {
 		return err
 	}

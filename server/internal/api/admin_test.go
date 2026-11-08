@@ -220,9 +220,31 @@ func TestAdminUIContract(t *testing.T) {
 		t.Fatalf("unexpected content type: %s", ct)
 	}
 	html := string(body)
-	for _, want := range []string{"运营管理台", "gridstack-all.js", "dashboardGrid", "app.js"} {
+	for _, want := range []string{
+		"运营管理台", "gridstack-all.js", "dashboardGrid", "app.js",
+		// 题组与 AI 出题两个视图必须随 go:embed 一起发布，避免页面有导航但没内容。
+		"view-groups", "view-ai", "groupsBody", "aiBody",
+		// 学习计划视图：导航、今日进度、规则表单与复习排期必须一起发布。
+		"view-study", "studySummary", "studyForm", "studyReviewBody",
+		// 设备管理与版本发布：导航、设备表新列、发布列表与表单必须一起发布。
+		"view-releases", "releasesBody", "releaseForm", "createReleaseBtn",
+	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("/admin/ missing %q", want)
+		}
+	}
+
+	jsResp, err := ts.srv.Client().Get(ts.srv.URL + "/admin/app.js")
+	if err != nil {
+		t.Fatalf("GET app.js: %v", err)
+	}
+	defer jsResp.Body.Close()
+	js, _ := io.ReadAll(jsResp.Body)
+	for _, want := range []string{"loadGroups", "loadAI", "generateAIDrafts", "/ai/generate",
+		"loadStudy", "saveStudy", "/study/overview", "/study/plan",
+		"loadReleases", "saveRelease", "/app-releases", "releaseState"} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js missing %q", want)
 		}
 	}
 

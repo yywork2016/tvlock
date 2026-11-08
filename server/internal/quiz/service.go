@@ -17,8 +17,29 @@ type Service struct {
 
 func New(st *store.Store) *Service { return &Service{st: st} }
 
-// Next 按 R-02 出题：家长必考 → 到期错题 → 24h 未出现 → 按科目等权随机。
+// Pick 是带语境的出题结果。Kind 决定判分之后如何结算学习计划：
+//
+//	normal   计入组任务、参与星级奖励
+//	practice 只用于偿还加练池，不占组任务、不奖励时长
+//	review   间隔重复到期题，按普通题计任务，同时推进熟练度
+type Pick struct {
+	Question *store.Question
+	Kind     string
+}
+
+// Next 保留旧签名，供不需要学习计划语境的调用方（含整组下发）使用。
 func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Config) (*store.Question, error) {
+	p, err := s.NextWithContext(device, child, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return p.Question, nil
+}
+
+// NextWithContext 按 R-02 出题，并在其后叠加「学习计划」层：
+// 家长必考 → 到期错题 → 间隔重复到期题 → 加练池欠账 → 常规候选池。
+// 默认配置 plan.Enabled()==false 时完全走原链路，存量设备行为不变。
+func (s *Service) NextWithContext(device *store.Device, child *store.Child, cfg *store.Config) (*Pick, error) {
 	now := store.Now()
 	familyID := ""
 	if device.FamilyID != nil {
@@ -30,7 +51,7 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		q, err := s.st.QuestionByID(cfg.PinnedQuestionID)
 		s.st.ClearPinnedQuestion(device.ID)
 		if err == nil && q.Status == "active" && subjectEnabled(cfg.Subjects, q.Subject) && familyVisible(q, familyID) {
-			return shuffle(q), nil
+			return &Pick{shuffle(q), "normal"}, nil
 		}
 	}
 
@@ -40,7 +61,7 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 		q, err := s.st.PinnedWrongQuestion(child.ID, cfg.Subjects, familyID)
 		if err == nil {
 			s.st.ClearWrongPinned(child.ID, q.ID)
-			return shuffle(q), nil
+			return &Pick{shuffle(q), "normal"}, nil
 		}
 		if err != sql.ErrNoRows {
 			return nil, err
@@ -54,30 +75,50 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 			// 出题后先顺延复习时间，避免 TV 反复取题不作答时永远卡在同一道错题。
 			// 真正作答时 InsertAttempt 会按对错重新计算 24h / 48h。
 			s.st.DeferWrongReview(child.ID, q.ID, now.Add(10*time.Minute))
-			return shuffle(q), nil
+			return &Pick{shuffle(q), "normal"}, nil
 		}
 		if err != sql.ErrNoRows {
 			return nil, err
 		}
 	}
 
-	// 优先级 3/4：年级 ∩ 科目 ∩ 难度候选集；本年级无题时按 scopeGrades 降级。
-	var candidates []store.Question
-	var err error
-	for _, grade := range scopeGrades(child.Grade) {
-		candidates, err = s.st.InScopeQuestions(grade, cfg.Subjects, familyID)
+	kind := "normal"
+	var preferred *store.Question
+	if cfg.StudyPlan.Enabled() {
+		today, err := s.st.StudyToday(child.ID, cfg.QuestionGroupID, cfg.StudyPlan, now)
 		if err != nil {
 			return nil, err
 		}
-		if len(candidates) > 0 {
-			break
+		// 优先级 3：间隔重复到期题优先于新题（StudyOnTV「先复习再补新题」）。
+		if cfg.StudyPlan.SpacedRepeat && today.ReviewDue > 0 {
+			q, err := s.st.DueReviewQuestion(child.ID, cfg.Subjects, familyID, now)
+			if err == nil {
+				preferred, kind = q, "review"
+			} else if err != sql.ErrNoRows {
+				return nil, err
+			}
+		}
+		// 优先级 4：普通任务已通过 / 组数已满 / 自由模式下，先还清加练池。
+		// 优先挑孩子最近答错的题；没有错题时从常规候选池抽一道，仍标记 practice。
+		if preferred == nil && today.PracticeGate {
+			q, err := s.st.PracticeQuestion(child.ID, cfg.Subjects, familyID)
+			if err == nil {
+				preferred, kind = q, "practice"
+			} else if err != sql.ErrNoRows {
+				return nil, err
+			} else {
+				kind = "practice"
+			}
 		}
 	}
-	candidates = filterDifficulty(candidates, cfg.Difficulty)
-	if len(candidates) == 0 {
-		return nil, ErrNoQuestion
+	if preferred != nil {
+		return &Pick{shuffle(preferred), kind}, nil
 	}
 
+	candidates, err := s.freshCandidates(device, child, cfg)
+	if err != nil {
+		return nil, err
+	}
 	seen, err := s.st.LastAnswered(child.ID, now.Add(-24*time.Hour))
 	if err != nil {
 		return nil, err
@@ -90,7 +131,83 @@ func (s *Service) Next(device *store.Device, child *store.Child, cfg *store.Conf
 	if len(pool) == 0 {
 		pool = candidates
 	}
-	return shuffle(&pool[rand.Intn(len(pool))]), nil
+	return &Pick{shuffle(&pool[rand.Intn(len(pool))]), kind}, nil
+}
+
+// freshCandidates 是「新题」候选池的唯一入口：
+//   - 配置了题组时，只从该组内取题，且不再按年级降级，保证家长选的组就是孩子答的题；
+//   - 未配置题组时维持原有「年级 ∩ 科目 → 初中段互借 → 逐级降小学」逻辑。
+//
+// 两种模式都会再应用难度过滤；题组内无可用题时返回 ErrNoQuestion，不偷偷回落到全库。
+func (s *Service) freshCandidates(device *store.Device, child *store.Child, cfg *store.Config) ([]store.Question, error) {
+	familyID := ""
+	if device.FamilyID != nil {
+		familyID = *device.FamilyID
+	}
+
+	var candidates []store.Question
+	if cfg.QuestionGroupID != "" {
+		var err error
+		candidates, err = s.st.GroupQuestions(cfg.QuestionGroupID, familyID, cfg.Subjects)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		for _, grade := range scopeGrades(child.Grade) {
+			candidates, err = s.st.InScopeQuestions(grade, cfg.Subjects, familyID)
+			if err != nil {
+				return nil, err
+			}
+			if len(candidates) > 0 {
+				break
+			}
+		}
+	}
+	candidates = filterDifficulty(candidates, cfg.Difficulty)
+	if len(candidates) == 0 {
+		return nil, ErrNoQuestion
+	}
+	return candidates, nil
+}
+
+// NextGroup 一次给出一组题（按组闯关），供 TV / 小程序整组下发使用。
+// 每题独立打乱选项，调用方仍需为每题分别创建 serve，判分口径与单题下发一致。
+// 组内题量不足时返回全部可用题，不重复凑数。
+func (s *Service) NextGroup(device *store.Device, child *store.Child, cfg *store.Config, count int) ([]store.Question, error) {
+	if count <= 0 {
+		count = cfg.GroupSize
+	}
+	if count <= 0 {
+		count = 5
+	}
+	if count > 20 {
+		count = 20
+	}
+	candidates, err := s.freshCandidates(device, child, cfg)
+	if err != nil {
+		return nil, err
+	}
+	seen, err := s.st.LastAnswered(child.ID, store.Now().Add(-24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	pool := filterCooldown(candidates, seen, 24*time.Hour)
+	if len(pool) < count {
+		pool = filterCooldown(candidates, seen, 6*time.Hour)
+	}
+	if len(pool) == 0 {
+		pool = candidates
+	}
+	rand.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+	if len(pool) > count {
+		pool = pool[:count]
+	}
+	out := make([]store.Question, 0, len(pool))
+	for i := range pool {
+		out = append(out, *shuffle(&pool[i]))
+	}
+	return out, nil
 }
 
 // scopeGrades 给出出题时的年级检索顺序：本年级优先，无题时逐级降级，避免锁屏空转。

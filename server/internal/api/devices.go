@@ -31,7 +31,7 @@ func (h *Handler) listDevices(c *gin.Context) {
 	items := make([]gin.H, 0, len(devices))
 	for i := range devices {
 		d := &devices[i]
-		item := gin.H{"device": d, "online": h.hub.Online(d.ID)}
+		item := gin.H{"device": d, "online": h.hub.Online(d.ID), "profile": h.deviceProfileView(d.ID)}
 		if st, err := h.st.State(d.ID); err == nil && st != nil {
 			item["state"] = st
 		}
@@ -61,6 +61,7 @@ func (h *Handler) getDevice(c *gin.Context) {
 		"online":         h.hub.Online(device.ID),
 		"config":         h.configView(cfg, h.planForFamily(h.familyFromCtx(c))),
 		"config_version": cfg.Version,
+		"profile":        h.deviceProfileView(device.ID),
 	}
 	if st, err := h.st.State(device.ID); err == nil && st != nil {
 		resp["state"] = st
@@ -182,6 +183,10 @@ type configPatch struct {
 	OfflineRules      *store.OfflineRules `json:"offline_rules"`
 	Penalty           *store.Penalty      `json:"penalty"`
 	PinnedQuestionID  *string             `json:"pinned_question_id"`
+	QuestionGroupID   *string             `json:"question_group_id"`
+	GroupSize         *int                `json:"group_size"`
+	PassRatio         *float64            `json:"pass_ratio"`
+	StudyPlan         *store.StudyPlan    `json:"study_plan"`
 }
 
 // allowedSubjects 是全链路唯一的科目白名单，改动时必须同步：
@@ -320,6 +325,45 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 			}
 		}
 		cfg.PinnedQuestionID = value
+	}
+	if patch.QuestionGroupID != nil {
+		value := strings.TrimSpace(*patch.QuestionGroupID)
+		// 只接受本题组对该家庭可见且仍启用，避免把别家的私有组挂到自己设备上。
+		if value != "" && !h.st.GroupExistsForFamily(value, h.familyFromCtx(c)) {
+			fail(c, badRequest("question group not found"))
+			return
+		}
+		if value != "" {
+			g, err := h.st.GroupByID(value, h.familyFromCtx(c), false)
+			if err != nil || g.Status != "active" {
+				fail(c, badRequest("question group is inactive"))
+				return
+			}
+		}
+		cfg.QuestionGroupID = value
+	}
+	if patch.GroupSize != nil {
+		if *patch.GroupSize < 1 || *patch.GroupSize > 20 {
+			fail(c, badRequest("group_size must be 1-20"))
+			return
+		}
+		cfg.GroupSize = *patch.GroupSize
+	}
+	if patch.PassRatio != nil {
+		if *patch.PassRatio < 0.1 || *patch.PassRatio > 1 {
+			fail(c, badRequest("pass_ratio must be 0.1-1"))
+			return
+		}
+		cfg.PassRatio = *patch.PassRatio
+	}
+	if patch.StudyPlan != nil {
+		if msg := validateStudyPlan(*patch.StudyPlan); msg != "" {
+			fail(c, badRequest(msg))
+			return
+		}
+		plan := *patch.StudyPlan
+		plan.Normalize()
+		cfg.StudyPlan = plan
 	}
 
 	if err := h.st.SaveConfig(device.ID, cfg); err != nil {
