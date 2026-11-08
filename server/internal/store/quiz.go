@@ -100,6 +100,55 @@ func (s *Store) LastAnswered(childID string, since time.Time) (map[string]time.T
 	return seen, rows.Err()
 }
 
+// AnsweredOutcome 是一道题「最近一次」作答的结果。
+// 出题侧要区分「答对过」和「答错过」：前者不该再重复出现，后者才是允许重复复习的对象。
+type AnsweredOutcome struct {
+	Correct bool
+	At      time.Time
+}
+
+// RecentOutcomes 返回时间窗内每题最近一次作答的正误。
+// 同一题多次作答时后者覆盖前者，与 LastAnswered 的「最近时间」口径保持一致。
+func (s *Store) RecentOutcomes(childID string, since time.Time) (map[string]AnsweredOutcome, error) {
+	rows, err := s.DB.Query(`SELECT question_id, is_correct, answered_at FROM attempts
+		WHERE child_id = ? AND answered_at >= ?
+		ORDER BY answered_at ASC, created_at ASC`, childID, TS(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[string]AnsweredOutcome{}
+	for rows.Next() {
+		var qid, at string
+		var correct int
+		if err := rows.Scan(&qid, &correct, &at); err != nil {
+			return nil, err
+		}
+		t, err := ParseTS(at)
+		if err != nil {
+			// 客户端补传的时间可能带毫秒/时区：解析不了就按现在算，
+			// 宁可把它当成「刚做过」，也不要让同一道题立刻再出一次。
+			t = Now()
+		}
+		out[qid] = AnsweredOutcome{Correct: correct != 0, At: t}
+	}
+	return out, rows.Err()
+}
+
+// LastServedQuestion 返回该设备/孩子最近一次下发的题目 ID。
+// 出题时把它排除掉，避免「上一题刚答完，下一题又是它」的直观重复。
+func (s *Store) LastServedQuestion(deviceID, childID string) string {
+	var qid string
+	err := s.DB.QueryRow(`SELECT question_id FROM question_serves
+		WHERE device_id = ? AND child_id = ?
+		ORDER BY served_at DESC LIMIT 1`, deviceID, childID).Scan(&qid)
+	if err != nil {
+		return ""
+	}
+	return qid
+}
+
 // DueWrongQuestion 按 R-03 取最早到期的错题（每轮最多回流 1 题）。
 func (s *Store) DueWrongQuestion(childID string, subjects []string, familyID string, now time.Time) (*Question, error) {
 	if len(subjects) == 0 {

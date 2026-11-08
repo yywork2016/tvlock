@@ -329,6 +329,8 @@ class SessionController(
 
     private fun applyAnswerResult(isCorrect: Boolean) {
         val now = SystemClock.elapsedRealtime()
+        // 记住这道题的作答结果：本地兜底出题时只重复答错的题，答对的不再出现。
+        question?.let { config.markAnswer(it.id, isCorrect) }
         if (isCorrect) {
             streak += 1
             feedback = FeedbackKind.CORRECT
@@ -699,7 +701,8 @@ class SessionController(
         }
         val easy = wrongCount >= EASY_MODE_WRONG_COUNT
         // 在线题优先，取不到（断网 / 题库耗尽 / 未预取完成）立刻回退本地题库。
-        val loaded = remoteQuiz?.take() ?: quizEngine.nextQuestion(childNow, easy)
+        // avoidId 把当前这道传下去：本地题库轮转时也不会紧接着重复同一题。
+        val loaded = remoteQuiz?.take() ?: quizEngine.nextQuestion(childNow, easy, question?.id)
         question = loaded
         questionShownAt = SystemClock.elapsedRealtime()
         notice = if (easy) "连续答错 8 次了，叫家长来帮一下吧" else null

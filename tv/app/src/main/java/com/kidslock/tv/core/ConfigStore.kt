@@ -273,6 +273,39 @@ class ConfigStore(context: Context) {
         prefs.edit().putString(KEY_SEEN, json.toString()).apply()
     }
 
+    /**
+     * 本地题库的作答结果：key 为题目 ID，true 表示最近一次答对。
+     *
+     * 只有「答错」的题值得再出一次；答对过的题在本地兜底时不再重复，
+     * 与服务端出题口径保持一致（新题 → 错题 → 答对过的题）。
+     */
+    fun questionOutcomes(): Map<String, Boolean> {
+        val raw = prefs.getString(KEY_ANSWER_OUTCOME, null) ?: return emptyMap()
+        val map = mutableMapOf<String, Boolean>()
+        runCatching {
+            val json = JSONObject(raw)
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                map[key] = json.optBoolean(key, false)
+            }
+        }
+        return map
+    }
+
+    fun markAnswer(questionId: String, correct: Boolean) {
+        val now = calibratedNow()
+        // 与 seen 同窗口过期，避免这份映射无限增长。
+        val alive = seenQuestions()
+            .filterValues { now - it < SEEN_WINDOW_MILLIS }
+            .keys
+        val outcomes = questionOutcomes().filterKeys { it in alive }.toMutableMap()
+        outcomes[questionId] = correct
+        val json = JSONObject()
+        outcomes.forEach { (key, value) -> json.put(key, value) }
+        prefs.edit().putString(KEY_ANSWER_OUTCOME, json.toString()).apply()
+    }
+
     // ---------------- 服务端接入 ----------------
 
     /** Go 服务端根地址，例如 http://192.168.1.10:8080；空串表示未配置、纯离线运行。 */
@@ -428,6 +461,7 @@ class ConfigStore(context: Context) {
         const val KEY_USAGE_PREFIX = "usage:"
         const val KEY_OFFLINE_ROUND_PREFIX = "offline_rounds:"
         const val KEY_SEEN = "seen_questions"
+        const val KEY_ANSWER_OUTCOME = "answer_outcomes"
         const val KEY_PAIRING_CODE = "pairing_code"
         const val KEY_PAIRING_EXPIRES = "pairing_code_expires"
         const val KEY_PAIRING_ROTATE_TS = "pairing_code_rotate_ts"

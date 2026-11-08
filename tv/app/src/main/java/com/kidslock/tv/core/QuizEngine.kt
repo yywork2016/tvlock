@@ -31,24 +31,42 @@ class QuizEngine(
         bank = parseBank(files)
     }
 
-    fun nextQuestion(child: ChildProfile, easy: Boolean = false): QuizQuestion {
+    fun nextQuestion(child: ChildProfile, easy: Boolean = false, avoidId: String? = null): QuizQuestion {
         refreshBank()
         val seen = config.seenQuestions()
+        val outcomes = config.questionOutcomes()
         val now = System.currentTimeMillis()
-        val unseenBank = bank.filter { seen[it.id] == null || now - (seen[it.id] ?: 0L) > SEEN_WINDOW_MILLIS }
+        fun unseen(q: QuizQuestion): Boolean {
+            val at = seen[q.id] ?: return true
+            return now - at > SEEN_WINDOW_MILLIS
+        }
 
+        val unseenBank = bank.filter { unseen(it) && it.id != avoidId }
         if (unseenBank.isNotEmpty() && Random.nextInt(100) < 50) {
             return unseenBank.random()
         }
 
         val grade = if (easy) 1 else child.grade
-        repeat(8) {
+        // 与服务端同一口径：没做过的题 → 做错过的题 → 其他（避开上一题）。
+        // 之前 8 次生成都撞上「24 小时内做过」时直接返回见过/答对过的题，
+        // 孩子就会看到刚答对的题又出现一次。
+        var wrongCandidate: QuizQuestion? = null
+        repeat(20) {
             val candidate = generateMath(grade)
-            val lastSeen = seen[candidate.id]
-            if (lastSeen == null || now - lastSeen > SEEN_WINDOW_MILLIS) return candidate
+            if (candidate.id == avoidId) return@repeat
+            if (unseen(candidate)) return candidate
+            if (outcomes[candidate.id] == false) wrongCandidate = candidate
         }
-        // 题目量不足时放宽冷却，优先保证锁屏不空转。
-        return unseenBank.randomOrNull() ?: generateMath(grade)
+        val wrongBank = bank.filter { !unseen(it) && outcomes[it.id] == false && it.id != avoidId }
+        if (wrongBank.isNotEmpty()) return wrongBank.random()
+        wrongCandidate?.let { return it }
+
+        // 全部答对过（题量不足）：允许轮转，但必须避开刚下发的那道。
+        repeat(12) {
+            val candidate = generateMath(grade)
+            if (candidate.id != avoidId) return candidate
+        }
+        return generateMath(grade)
     }
 
     private fun bankFiles(): List<File> {

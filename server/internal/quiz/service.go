@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"math/rand"
+	"sort"
 	"time"
 
 	"kidslock/server/internal/store"
@@ -119,19 +120,86 @@ func (s *Service) NextWithContext(device *store.Device, child *store.Child, cfg 
 	if err != nil {
 		return nil, err
 	}
-	seen, err := s.st.LastAnswered(child.ID, now.Add(-24*time.Hour))
+	outcomes, err := s.st.RecentOutcomes(child.ID, now.Add(-repeatWindow))
 	if err != nil {
 		return nil, err
 	}
 
-	pool := filterCooldown(candidates, seen, 24*time.Hour)
-	if len(pool) < 3 {
-		pool = filterCooldown(candidates, seen, 6*time.Hour)
+	// 出题顺序：没做过的新题 → 最近做错的题 → 已经答对过的题。
+	// 之前只用「24 小时内是否做过」一刀切，题池小（或家长只配了十几道的题组）时
+	// 会退化成全池随机，答对的题也会立刻再出现，看起来就是「题目重复」。
+	pool := orderCandidates(candidates, outcomes, s.st.LastServedQuestion(device.ID, child.ID))
+	return &Pick{shuffle(&pool[0]), kind}, nil
+}
+
+// repeatWindow 是判断「这题最近做没做过」的时间窗。
+// 窗口内答对过的题降到最后一档，只有新题和错题都出完了才会轮候。
+const repeatWindow = 24 * time.Hour
+
+// 出题分档：数字越小越优先。
+const (
+	tierFresh   = iota // 窗口内没做过（新题）
+	tierWrong          // 窗口内做过，但最近一次答错：允许重复，用来纠错
+	tierCorrect        // 窗口内做过且最近一次答对：其他题都出完了才轮候
+)
+
+// orderCandidates 把候选池按「新题 → 错题 → 答对过的题」排好序返回。
+//
+// 这样做的原因：原来只按 24h/6h 冷却过滤，题池一旦不足（家长只配了十几道题的题组、
+// 或孩子一晚上答了很多道），过滤结果为空就会退回全池随机，刚答对的题马上又出现。
+// 现在的口径是：
+//   - 新题优先，保证孩子一直在做没见过的题；
+//   - 新题出完时只重复「最近一次答错」的题，答对的题不再出现；
+//   - 全部答对过才进入最后档，且同档内按作答时间从早到晚轮转，避免同一道题刷屏；
+//   - excludeID（刚下发的那道）只要还有别的选择就一定排除，杜绝连续重复。
+func orderCandidates(candidates []store.Question, outcomes map[string]store.AnsweredOutcome, excludeID string) []store.Question {
+	pick := make([]store.Question, 0, len(candidates))
+	for _, q := range candidates {
+		if excludeID != "" && q.ID == excludeID {
+			continue
+		}
+		pick = append(pick, q)
 	}
-	if len(pool) == 0 {
-		pool = candidates
+	if len(pick) == 0 {
+		pick = append(pick, candidates...)
 	}
-	return &Pick{shuffle(&pool[rand.Intn(len(pool))]), kind}, nil
+
+	// 先整体打乱：新题之间保持随机，同档内作答时间相同的题也有随机性。
+	rand.Shuffle(len(pick), func(i, j int) { pick[i], pick[j] = pick[j], pick[i] })
+
+	type ranked struct {
+		question store.Question
+		tier     int
+		at       time.Time
+	}
+	items := make([]ranked, len(pick))
+	for i, q := range pick {
+		outcome, answered := outcomes[q.ID]
+		tier := tierFresh
+		if answered {
+			tier = tierWrong
+			if outcome.Correct {
+				tier = tierCorrect
+			}
+		}
+		items[i] = ranked{question: q, tier: tier, at: outcome.At}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].tier != items[j].tier {
+			return items[i].tier < items[j].tier
+		}
+		if items[i].tier == tierFresh {
+			return false // 新题保持打乱后的随机顺序
+		}
+		// 错题 / 答对过的题：越久没碰的越靠前，形成轮转而不是死磕同一道。
+		return items[i].at.Before(items[j].at)
+	})
+
+	out := make([]store.Question, len(items))
+	for i, item := range items {
+		out[i] = item.question
+	}
+	return out
 }
 
 // freshCandidates 是「新题」候选池的唯一入口：
@@ -188,18 +256,11 @@ func (s *Service) NextGroup(device *store.Device, child *store.Child, cfg *store
 	if err != nil {
 		return nil, err
 	}
-	seen, err := s.st.LastAnswered(child.ID, store.Now().Add(-24*time.Hour))
+	outcomes, err := s.st.RecentOutcomes(child.ID, store.Now().Add(-repeatWindow))
 	if err != nil {
 		return nil, err
 	}
-	pool := filterCooldown(candidates, seen, 24*time.Hour)
-	if len(pool) < count {
-		pool = filterCooldown(candidates, seen, 6*time.Hour)
-	}
-	if len(pool) == 0 {
-		pool = candidates
-	}
-	rand.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+	pool := orderCandidates(candidates, outcomes, "")
 	if len(pool) > count {
 		pool = pool[:count]
 	}
@@ -268,18 +329,6 @@ func filterDifficulty(questions []store.Question, difficulty string) []store.Que
 	}
 	if len(out) == 0 {
 		return questions
-	}
-	return out
-}
-
-func filterCooldown(questions []store.Question, seen map[string]time.Time, window time.Duration) []store.Question {
-	cutoff := store.Now().Add(-window)
-	out := make([]store.Question, 0, len(questions))
-	for _, q := range questions {
-		at, ok := seen[q.ID]
-		if !ok || at.Before(cutoff) {
-			out = append(out, q)
-		}
 	}
 	return out
 }

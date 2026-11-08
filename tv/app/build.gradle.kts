@@ -19,9 +19,9 @@ android {
         applicationId = "com.kidslock.tv"
         minSdk = 24
         targetSdk = 34
-        // 0.2.0：新增管控能力心跳上报与版本提示解析（设备管理）。
-        versionCode = 12
-        versionName = "0.3.0"
+        // 0.3.1：出题去重分层——答对过的题不再优先重复，只有错题才会再次下发。
+        versionCode = 13
+        versionName = "0.3.1"
         buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 
