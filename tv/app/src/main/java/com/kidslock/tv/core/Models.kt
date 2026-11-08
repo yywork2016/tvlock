@@ -1,5 +1,8 @@
 package com.kidslock.tv.core
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 /** 科目分类，与自定义题库的段名一一对应。 */
 enum class Subject(val label: String) {
     MATH("数学"),
@@ -79,6 +82,51 @@ object Children {
     }
 
     fun find(id: String?): ChildProfile? = all.firstOrNull { it.id == id }
+
+    /**
+     * 进程重启后先用本地缓存恢复真实档案。
+     *
+     * 小米清理器会把整个进程 force-stop，守护包拉活后是全新进程：
+     * 此时 Children 只剩内置示例（小明/小兰），而 config.lastChildId 是服务端 UUID，
+     * 匹配不上就会误判成「多人家庭且没人选过」→ 又弹一次「谁在看电视？」，
+     * 孩子必须重新点一次才能继续。缓存命中即可直接续上原档案。
+     */
+    fun restore(raw: String?) {
+        if (remote != null) return
+        val cached = decode(raw)
+        if (cached.isNotEmpty()) remote = cached
+    }
+
+    /** 档案列表序列化为 JSON，供 ConfigStore 落盘。 */
+    fun encode(list: List<ChildProfile>): String {
+        val array = JSONArray()
+        list.forEach { profile ->
+            array.put(
+                JSONObject()
+                    .put("id", profile.id)
+                    .put("name", profile.name)
+                    .put("grade", profile.grade)
+            )
+        }
+        return array.toString()
+    }
+
+    /** 反序列化；格式损坏时返回空表，退回内置示例即可，不影响锁屏。 */
+    fun decode(raw: String?): List<ChildProfile> {
+        if (raw.isNullOrEmpty()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).mapNotNull { index ->
+                val obj = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = obj.optString("id")
+                if (id.isEmpty()) null else ChildProfile(
+                    id = id,
+                    name = obj.optString("name").ifEmpty { "孩子" },
+                    grade = obj.optInt("grade")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 }
 
 /**

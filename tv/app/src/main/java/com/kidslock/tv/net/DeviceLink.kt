@@ -231,6 +231,9 @@ class DeviceLink(
             // 否则所有数据都会串到本地演示档案上。
             if (remote.children.isNotEmpty()) {
                 Children.replace(remote.children.map { ChildProfile(it.id, it.name, it.grade) })
+                // 落盘一份镜像：进程被小米清理器 kill 后重启时可直接恢复档案，
+                // 不必等网络回来再确定「谁在看电视」。
+                config.childrenCache = Children.encode(Children.all)
             }
             if (remote.defaultChildId.isNotEmpty()) {
                 config.defaultChildId = remote.defaultChildId

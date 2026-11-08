@@ -127,3 +127,37 @@ am_proc_start: broadcast {KeepAliveReceiver} → 新进程 25995 → 心跳恢�
   离线时间压到 15 秒。
 - 重装 APK 仍会清掉设备管理员 + 无障碍，重跑 provision-tv.ps1 即可
   （脚本已包含守护包安装与启动）。
+
+## 八、「每次拉起都要重新选谁在看电视」（2026-11-08，0.2.7 修复）
+
+### 现象
+答对解锁 → 小米 force-stop → 守护包 15 秒内拉活 → 电视上又出现「谁在看电视？」，
+孩子必须重新点一次档案；有时还直接弹回答题页（明明还有观看时长）。
+
+### 根因（三处，全部已修）
+1. **档案是内存态**：`Children` 只存在进程内存里，进程一死就退回内置示例
+   （小明/小兰，ID 是 `child_ming`/`child_lan`）。`config.lastChildId` 是服务端 UUID，
+   匹配不上 → 判定成「多人家庭且没人选过」→ `CHILD_SELECT`。
+   修复：`ConfigStore.childrenCache` 落盘档案镜像（JSON），`AppGraph.init` 时先恢复。
+2. **同步到档案后不回位**：`onChildrenUpdated()` 只在 LOCKED/UNLOCKED 时 `beginRound()`，
+   停在 CHILD_SELECT 时什么都不做，孩子必须手点。修复：CHILD_SELECT 也 `beginRound()`。
+3. **续看判定单位写错**（真正让「有剩余时长也弹回答题页」的原因）：
+   `gap > config.baseMinutes * 60L` —— gap 是毫秒，`10 * 60 = 600` 被当成毫秒比较，
+   阈值实际只有 0.6 秒，等于「只要被 kill 过就必须重新答题」。
+   修复：`* 60_000L`，并区分 fromBoot 的间断上限（重启跟随 = 一个观看时段，
+   冷启动 = 3 分钟）。
+
+### 顺带修掉的两个隐患
+- `startUnlocked/beginRound` 的 `locked/remaining/last_seen` 改 `commit()`
+  同步落盘：小米在解锁后 80~130ms 就下手，`apply()` 的异步写盘赶不上。
+- `start()` 不再把 `fromBoot` 当真相：拉活入口有守护包广播、看门狗闹钟、Activity
+  三个，谁先到谁决定这个参数；改为按落盘现场判断能否续看。
+
+### 实测（0.2.7，小米电视 192.168.1.100）
+```
+22:23:30  am force-stop（模拟小米清理器，此时 remaining=160s、未锁定）
+22:23:34  KeepAliveReceiver 拉起新进程
+          start(fromBoot=true) locked=false remaining=160 gap=3898ms limit=600000ms resumable=true
+          → 继续观看，屏幕上没有任何锁屏页，剩余时长接着走
+22:26:5x  倒计时归零 → 自动回到答题页（孩子=梓钧，无档案选择页）
+```

@@ -61,6 +61,17 @@ class ConfigStore(context: Context) {
             prefs.edit().putString(KEY_LAST_CHILD, value).apply()
         }
 
+    /**
+     * 最近一次从服务端同步到的孩子档案（JSON 数组）。
+     * 只读镜像，不参与业务判断；用于进程被系统 kill 后重启时立刻恢复档案，
+     * 避免重新弹「谁在看电视？」。
+     */
+    var childrenCache: String?
+        get() = prefs.getString(KEY_CHILDREN_CACHE, null)
+        set(value) {
+            prefs.edit().putString(KEY_CHILDREN_CACHE, value).apply()
+        }
+
     /** 家长 PIN 的加盐哈希；空值表示尚未设置。 */
     var pinVerifier: String?
         get() = prefs.getString(KEY_PIN_VERIFIER, null)
@@ -166,6 +177,21 @@ class ConfigStore(context: Context) {
         set(value) {
             prefs.edit().putLong(KEY_LAST_SEEN, value).apply()
         }
+
+    /**
+     * 同步落盘「锁定 / 剩余时长」这三项关键状态。
+     *
+     * apply() 是异步写盘：小米电视清理器会在解锁后 100ms 左右 force-stop 整个进程，
+     * 这一瞬间还没写进磁盘的话，守护包拉活后读到的仍是上一轮的值（剩余 0、已锁定），
+     * 孩子会莫名其妙被弹回答题页而不是继续看。commit() 阻塞几毫秒换确定性。
+     */
+    fun commitLockState(lockedNow: Boolean, remaining: Long, seenWallMillis: Long) {
+        prefs.edit()
+            .putBoolean(KEY_LOCKED, lockedNow)
+            .putLong(KEY_REMAINING_SECONDS, remaining)
+            .putLong(KEY_LAST_SEEN, seenWallMillis)
+            .commit()
+    }
 
     // ---------------- 服务端时钟校准 ----------------
 
@@ -382,6 +408,7 @@ class ConfigStore(context: Context) {
         const val KEY_PARENT_PAUSED = "parent_paused"
         const val KEY_DEFAULT_CHILD = "default_child_id"
         const val KEY_LAST_CHILD = "last_child_id"
+        const val KEY_CHILDREN_CACHE = "children_cache"
         const val KEY_PIN_VERIFIER = "pin_verifier"
         const val KEY_PIN_FAILS = "pin_fail_count"
         const val KEY_PIN_LOCK_UNTIL = "pin_lock_until"

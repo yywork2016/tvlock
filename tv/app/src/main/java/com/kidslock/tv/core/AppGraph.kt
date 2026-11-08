@@ -41,6 +41,10 @@ object AppGraph {
         if (this::config.isInitialized) return
         appContext = context.applicationContext
         config = ConfigStore(appContext)
+        // 进程被系统 kill 后重启时（守护包拉活 / 冷启动），先用本地缓存的档案恢复，
+        // 否则 Children 只剩内置示例，session.start 匹配不到上次的孩子，
+        // 会误判成「多人家庭且没人选过」而重新弹出「谁在看电视？」。
+        Children.restore(config.childrenCache)
         api = ApiClient(config)
         quizEngine = QuizEngine(appContext, config)
         remoteQuiz = RemoteQuiz(api, config)

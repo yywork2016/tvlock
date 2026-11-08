@@ -20,8 +20,8 @@ android {
         minSdk = 24
         targetSdk = 34
         // 0.2.0：新增管控能力心跳上报与版本提示解析（设备管理）。
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 9
+        versionName = "0.2.7"
         buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 

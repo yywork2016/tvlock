@@ -1,5 +1,7 @@
 package com.kidslock.tv.session
 
+import android.util.Log
+
 import android.os.SystemClock
 import com.kidslock.tv.core.ChildProfile
 import com.kidslock.tv.core.Children
@@ -81,8 +83,13 @@ class SessionController(
     var offlineMode: Boolean = false
 
     /**
-     * fromBoot = true 时按「重启跟随」恢复：已锁定继续锁定，未锁定续上剩余时间；
-     * fromBoot = false 时是冷启动，按 R-01 一律从锁定待答开始。
+     * 恢复现场。
+     *
+     * 判定依据是落盘的现场（是否锁定 / 剩余时长 / 间断多久），不是 fromBoot：
+     * 小米清理器会在解锁后几十毫秒内 force-stop 进程，而拉活入口有守护包广播、
+     * 看门狗闹钟、Activity 三个，谁先到谁决定这个参数，不能拿它当真相。
+     * - 未锁定且还有剩余时长、间断未超限 → 续看（fromBoot 决定间断上限）；
+     * - 其余情况（锁定 / 时长用完 / 真关机太久 / 系统时间被回调）→ 重新答题（R-01）。
      */
     fun start(fromBoot: Boolean) {
         if (started) return
@@ -115,30 +122,38 @@ class SessionController(
             }
         }
 
-        if (!fromBoot) {
-            beginRound()
-            return
-        }
-
         // 系统时间被往回调时，日界 / 关机时长 / PIN 锁定全部不可信，直接重新锁定。
         if (clockRolledBack()) {
             beginRound()
             return
         }
-        val shutdownGap = if (config.lastSeenWallMillis > 0L) {
+        val gap = if (config.lastSeenWallMillis > 0L) {
             System.currentTimeMillis() - config.lastSeenWallMillis
         } else {
             Long.MAX_VALUE
         }
-        when {
-            config.locked -> beginRound()
-            config.remainingSeconds <= 0L -> beginRound()
-            // 关机超过一个观看时段 = 先答题再看，绝不能白送一整段时长。
-            shutdownGap > config.baseMinutes * 60L -> beginRound()
-            else -> startUnlocked(config.remainingSeconds.toInt())
+        // 可续看条件：未锁定、还有剩余时长、中间间断没超过上限。
+        // fromBoot = true（系统重启 / 守护包拉活）允许到一个完整观看时段；
+        // fromBoot = false（进程刚建就被拉起）只允许几分钟，超过就算真关机。
+        // 注意单位：gap 是毫秒，观看时段要 *60_000，写成 *60 会让阈值只有 600ms，
+        // 等价于「只要被 kill 过就必须重新答题」。
+        val gapLimit = if (fromBoot) config.baseMinutes * 60_000L else RESUME_GAP_MILLIS
+        val resumable = !config.locked && config.remainingSeconds > 0L && gap <= gapLimit
+        Log.i(
+            TAG,
+            "start(fromBoot=$fromBoot) locked=${config.locked} remaining=${config.remainingSeconds} " +
+                "gap=${gap}ms limit=${gapLimit}ms child=${child?.name} resumable=$resumable"
+        )
+        // 注意：不能只看 fromBoot 决定是否续看。小米清理器在解锁后几十毫秒内
+        // 就 force-stop 进程，拉活入口（守护包 / 看门狗 / Activity）谁先到谁就
+        // 调用 start()，参数并不可靠；现场还在就一律续上，否则孩子刚答对就被
+        // 弹回答题页。
+        if (!resumable) {
+            beginRound()
+            return
         }
+        startUnlocked(config.remainingSeconds.toInt())
     }
-
     fun completeLocalSetup() {
         config.setupDone = true
         if (config.parentPaused) {
@@ -194,8 +209,14 @@ class SessionController(
         if (next != null) {
             config.lastChildId = next.id
             if (config.defaultChildId == null) config.defaultChildId = next.id
-            // 档案换了就等于换人看，正在进行的答题/倒计时不能延续。
-            if (phase == LockPhase.LOCKED || phase == LockPhase.UNLOCKED) beginRound()
+            when (phase) {
+                // 档案换了就等于换人看，正在进行的答题/倒计时不能延续。
+                LockPhase.LOCKED, LockPhase.UNLOCKED -> beginRound()
+                // 进程被系统 kill 后重启：进入 CHILD_SELECT 只是因为档案还没同步到，
+                // 现在同步到了就直接续上，不该让孩子再手动点一次「谁在看电视」。
+                LockPhase.CHILD_SELECT -> beginRound()
+                else -> publish()
+            }
             return
         }
         if (phase != LockPhase.PAIRING && phase != LockPhase.PARENT_PAUSED) {
@@ -493,6 +514,12 @@ class SessionController(
         config.locked = true
         config.remainingSeconds = 0L
         config.lastSeenWallMillis = System.currentTimeMillis()
+        // 同步落盘：进入锁定态后系统随时可能停掉进程，不能等异步写盘。
+        config.commitLockState(
+            lockedNow = true,
+            remaining = 0L,
+            seenWallMillis = System.currentTimeMillis()
+        )
         phase = LockPhase.LOCKED
 
         if (config.parentPaused) {
@@ -555,6 +582,14 @@ class SessionController(
         config.locked = false
         config.remainingSeconds = seconds.toLong()
         config.lastSeenWallMillis = System.currentTimeMillis()
+        // 解锁瞬间正是小米清理器最常下手的时候（实证 80~130ms 内 force-stop）：
+        // 必须同步落盘，否则守护包拉活后读到的还是「剩余 0、已锁定」，
+        // 孩子明明还有时间却被弹回答题页。
+        config.commitLockState(
+            lockedNow = false,
+            remaining = seconds.toLong(),
+            seenWallMillis = System.currentTimeMillis()
+        )
         publish()
     }
 
@@ -772,6 +807,7 @@ class SessionController(
     }
 
     private companion object {
+        const val TAG = "KidsLockSession"
         const val CORRECT_FEEDBACK_MS = 1500L
         const val GRADING_TIMEOUT_MS = 8_000L
         const val CLOCK_TOLERANCE_MS = 5 * 60 * 1000L
@@ -779,6 +815,8 @@ class SessionController(
         const val WRONG_DISMISS_MS = 3000L
         const val THINK_COOLDOWN_MILLIS = 5000L
         const val PERSIST_INTERVAL_MILLIS = 10_000L
+        /** 冷启动时允许「续看」的最大间断：超过就当作孩子已经离开，重新答题。 */
+        const val RESUME_GAP_MILLIS = 3 * 60 * 1000L
         const val MIN_DURATION_SECONDS = 120
         const val EASY_MODE_WRONG_COUNT = 8
         const val MAX_PIN_ATTEMPTS = 5
