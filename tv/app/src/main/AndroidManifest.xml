@@ -112,6 +112,13 @@
             android:name=".service.WatchdogReceiver"
             android:enabled="true"
             android:exported="false" />
+
+        <!-- 独立守护包 com.kidslock.guard 每 15s 显式广播到这里拉活（见 KeepAliveReceiver 注释）。
+             exported=true + 无 intent-filter：仅接受显式组件 Intent，第三方无法泛播触发。 -->
+        <receiver
+            android:name=".service.KeepAliveReceiver"
+            android:enabled="true"
+            android:exported="true" />
     </application>
 
 </manifest>

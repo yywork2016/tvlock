@@ -85,6 +85,9 @@ class LockActivity : ComponentActivity() {
     /** 「逐项引导」是否进行中：从系统设置页返回后结束引导。 */
     private var guideActive = false
 
+    /** 观看期窗口模式是否生效（透明 + 不抢焦点 + 不拦按键）。 */
+    private var watchMode = false
+
     /** 手动刷新配对码的剩余冷却秒数，避免连点把服务端打成限流。 */
     private var refreshCooldown by mutableStateOf(0)
 
@@ -144,9 +147,7 @@ class LockActivity : ComponentActivity() {
         if (guideActive) resumeGuide()
         pairingCode = AppGraph.config.currentPairingCode()
         window.decorView.post { requestComposeFocus() }
-        if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) {
-            finish()
-        }
+        applyWatchMode(AppGraph.session.ui.value.phase == LockPhase.UNLOCKED)
     }
 
     /**
@@ -264,8 +265,14 @@ class LockActivity : ComponentActivity() {
                 parentGate = false
                 parentPanel = false
                 pendingChildId = null
-                finish()
             }
+            // 观看期不 finish 答题页：小米电视会在应用失去最后一个可见
+            // Activity 后 force-stop 整个进程（2026-11-08 实证，77ms 内），
+            // 看门狗/心跳/悬浮窗全部失效，观看期结束时无人拉起答题。
+            // 改为把窗口变成透明 + 不抢焦点 + 不拦按键，下层视频应用照常
+            // 收遥控器事件；倒计时归零后 LockOverlayService 会把本页拉回
+            // 前台并恢复窗口属性，原地继续出题。
+            applyWatchMode(ui.phase == LockPhase.UNLOCKED)
         }
 
         // 冷却倒计时：每次变更后延迟 1 秒自减，归零即自动停止。
@@ -574,6 +581,31 @@ class LockActivity : ComponentActivity() {
             )
         }
         runCatching { startActivity(intent) }
+    }
+
+    /**
+     * 观看期模式切换。
+     *
+     * watching = true：不 finish 答题页（2026-11-08 实证：小米电视在应用失去
+     * 最后一个可见 Activity 后会 force-stop 整个进程，看门狗/心跳/悬浮窗全部
+     * 失效，观看期结束时无人拉起答题），改为像 HOME 一样把本页退到后台。
+     * Activity 与进程保持存活——LOCKED 阶段按 HOME 后退后台的进程在本机型上
+     * 已被长期验证不会被清理。
+     *
+     * watching = false：由 LockOverlayService 的 tick 循环（每 500ms）发现
+     * phase 离开 UNLOCKED，用 FLAG_ACTIVITY_REORDER_TO_FRONT 把本页拉回前台，
+     * 原地继续出题，无需重建进程。
+     *
+     * 注意：不能用「透明窗口 + FLAG_NOT_FOCUSABLE」方案——电视上本应用仍是
+     * 前台焦点应用，遥控器按键会派发给没有焦点窗口的应用，5 秒即 ANR
+     * （2026-11-08 20:55:45 实证）。
+     */
+    private fun applyWatchMode(watching: Boolean) {
+        if (watching == watchMode) return
+        watchMode = watching
+        if (watching) {
+            runCatching { moveTaskToBack(true) }
+        }
     }
 
     private fun hideSystemBars() {

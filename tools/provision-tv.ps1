@@ -148,10 +148,10 @@ if ($enabledA11y -match [regex]::Escape($package)) {
     Write-Warn "系统未接受无障碍设置（部分 ROM 需手动开启）"
 }
 
-Write-Step "激活设备管理员（防卸载 + 防小米系统清理器强制停止，失败会复发「答对后不再拉起」）"
+Write-Step "激活设备管理员（防卸载；注意不能防小米清理器 force-stop，见下方守护包）"
 # 部分 ROM（如小米电视）会返回 Success 但实际未写入，所以一律以 dumpsys 为准。
-# 2026-11-08 实证：未激活设备管理员时，小米会在应用失去最后一个可见 Activity 后
-# force-stop 整个进程（am_kill: stop ... due to from pid 561），看门狗/心跳/悬浮窗全部失效。
+# 2026-11-08 实证：设备管理员激活状态下小米仍会 force-stop（管理员只保证防卸载）；
+# 「解锁进入观看期后不再拉起」问题由下方独立守护包 com.kidslock.guard 解决。
 & $adbExe -s $target shell dpm set-active-admin $adminComponent 2>&1 | Out-Null
 $adminDump = ((& $adbExe -s $target shell dumpsys device_policy) | Out-String)
 $adminActive = $adminDump -match [regex]::Escape($package)
@@ -159,6 +159,23 @@ if ($adminActive) {
     Write-Ok "设备管理员已激活（可防卸载）"
 } else {
     Write-Warn "设备管理员未生效：该系统 ROM 屏蔽 adb 激活，可忽略；不影响锁屏与拦截"
+}
+
+Write-Step "安装守护包（独立 APK：主应用被小米 force-stop 后 15 秒内自动拉活）"
+# 参考开源项目 StudyOnTV 的保活思路并自动化：force-stop 只针对主包，
+# 守护包的前台服务循环向 KeepAliveReceiver 发显式广播（FLAG_INCLUDE_STOPPED_PACKAGES
+# 可穿透 stopped state），拉活后主应用按「重启跟随」续接观看时长。
+$guardPath = Join-Path $repo "tv\guard\build\outputs\apk\debug\guard-debug.apk"
+if (Test-Path $guardPath) {
+    $guardInstall = & $adbExe -s $target install -r -g -t $guardPath 2>&1 | Out-String
+    if ($guardInstall -match "Success") {
+        & $adbExe -s $target shell am broadcast -n com.kidslock.guard/.GuardReceiver -a com.kidslock.guard.ALARM_TICK | Out-Null
+        Write-Ok "守护包已安装并启动（每 15 秒巡检）"
+    } else {
+        Write-Warn "守护包安装失败：$guardInstall"
+    }
+} else {
+    Write-Warn "未找到守护包 APK（guard-debug.apk），先执行 gradlew :guard:assembleDebug；缺少它时主应用被杀后不会自动恢复"
 }
 
 if ($DeviceOwner) {

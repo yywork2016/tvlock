@@ -92,3 +92,38 @@ adb -s 192.168.1.100:5555 shell dpm set-active-admin com.kidslock.tv/com.kidsloc
 - 重新安装 APK 会清掉设备管理员激活状态，重装后需重新执行 `dpm set-active-admin`。
 - 已并入 `tools/provision-tv.ps1` 应一并带上该命令。
 - 无障碍授权被清时仍按第五节命令恢复；恢复后 1 分钟内心跳会把 health.accessibility=true 上报。
+
+## 七、最终保活方案：独立守护包（2026-11-08，参考 StudyOnTV 开源）
+
+### 开源参考
+github.com/chadyi/StudyOnTV（题了个题）docs/install.md 给出的同类问题答案是：
+- 「自启动 / 后台白名单」（设置→应用→自启动管理）减少系统清理；
+- 开机 + 快速开机 + **覆盖安装**广播恢复服务（我们已有 BOOT/QUICKBOOT/MY_PACKAGE_REPLACED）；
+- 明确承认「系统强制停止应用，管控即失效，需重新打开」。
+
+本机实测补充：Doze 白名单、standby bucket EXEMPTED、设备管理员都已就位，
+小米电视清理器（mitv.service 策略服务）仍在应用**窗口由可见转不可见**时
+force-stop 整包（7 次实证，80~130ms 内），且 AOSP 侧豁免无效、无 ADB 入口
+可改自启动白名单。
+
+### 方案：com.kidslock.guard 独立守护 APK（tv/guard 模块）
+- force-stop 只针对主包：置 stopped state + 取消其闹钟；守护包（独立 UID）不受影响。
+- 守护包前台服务每 15 秒向主包 KeepAliveReceiver 发显式广播
+  （FLAG_INCLUDE_STOPPED_PACKAGES 穿透 stopped state）→ 主包进程重新拉起 →
+  `LockOverlayService.start(fromBoot=true)` 按「重启跟随」续接剩余观看时长。
+- 观看期恢复后无窗口（不触发清理器），倒计时在服务里继续；归零时服务用
+  REORDER_TO_FRONT 把答题页拉回前台。恢复后先显示「谁在看电视」档案选择页。
+- 守护包 targetSdk 28：免 SCHEDULE_EXACT_ALARM 与后台 FGS 限制，兼容老 ROM。
+- 注意：守护进程不能用「纯闹钟」——onReceive 返回后进程会被缓存冻结
+  （am_freeze），必须前台服务常驻；闹钟仅作服务被杀后的兜底（60s）。
+
+### 实证（2026-11-08 21:41）
+`am force-stop com.kidslock.tv` → 主包死亡（stopped state）→ 18 秒内
+am_proc_start: broadcast {KeepAliveReceiver} → 新进程 25995 → 心跳恢复 online ✅
+当轮 2 分钟观看期全程存活未触发清理器（21:22:33→21:24:33，归零自动回答题页）。
+
+### 遗留
+- 小米清理器何时 force-stop 有随机性（本轮未杀、21:01 轮杀），守护包把最坏
+  离线时间压到 15 秒。
+- 重装 APK 仍会清掉设备管理员 + 无障碍，重跑 provision-tv.ps1 即可
+  （脚本已包含守护包安装与启动）。
