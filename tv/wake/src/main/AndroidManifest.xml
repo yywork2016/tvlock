@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@android:drawable/ic_lock_idle_alarm"
+        android:label="@string/wake_app_name">
+
+        <receiver
+            android:name=".WakeReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+
+                <!-- 遥控器关机是 STR 待机：不会发 BOOT_COMPLETED，唤醒只发屏幕类广播。 -->
+                <action android:name="android.intent.action.SCREEN_ON" />
+                <action android:name="android.intent.action.USER_PRESENT" />
+
+                <!-- 小米私有：STR 恢复完成 / 桌面启动完成。 -->
+                <action android:name="mitv.action.STR_BOOT_COMPLETED" />
+                <action android:name="mitv.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.mitv.tvhome.action.PATCHWALL_START_COMPLETED" />
+
+                <!-- 唤醒时以普通广播送达的系统事件（SCREEN_ON 是 registered-only，
+                     冷进程收不到，只能靠这几条）。 -->
+                <action android:name="com.xiaomi.mitv.settings.MILINK_SECURITY_CHANGED" />
+                <action android:name="com.xiaomi.miplay.action.screensaver" />
+                <action android:name="com.xiaomi.miplay.action.PLAY_VIDEO_CHANGE" />
+                <action android:name="com.xiaomi.miplay.intent.action.lock_screen" />
+                <action android:name="mitv.goto.xiaoai_mode" />
+                <action android:name="mitv.exit.xiaoai_mode" />
+                <action android:name="mtk.intent.notify" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

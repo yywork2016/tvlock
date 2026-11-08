@@ -4,12 +4,14 @@
 
 .DESCRIPTION
     把原本需要在电视上手动点四次的授权，改成在电脑上跑一条命令完成：
-      1. 安装 / 覆盖安装 APK
+      1. 安装 / 覆盖安装主应用 APK
       2. 授予「使用情况访问」「悬浮窗」两项 AppOps 权限
       3. 开启无障碍服务（写入 secure settings）
       4. 尝试激活设备管理员（可选；部分 ROM 屏蔽 adb 激活，失败不影响锁定）
-      5. 可选：设置为设备所有者（Device Owner），获得系统级 kiosk
-      6. 启动应用并输出各项授权的实际状态
+      5. 安装守护包 com.kidslock.guard（被杀后拉活）与唤醒包 com.kidslock.wake（零进程兜底）
+      6. 把三个包加入省电白名单 / 后台活动放行 / 待机分组设为 active
+      7. 可选：设置为设备所有者（Device Owner），获得系统级 kiosk
+      8. 启动应用并输出各项授权与 stopped 状态
 
     重要：Android 不允许普通应用自行开启这些权限，所以必须经由 adb 完成。
     本脚本可重复执行，升级 APK 时重新跑一次即可。
@@ -45,11 +47,20 @@ param(
     [switch]$DeviceOwner
 )
 
-$ErrorActionPreference = "Stop"
+# 注意：这里故意用 Continue 而不是 Stop。
+# adb 的进度信息（`* daemon not running...`、`Failed to write while dumping...`）全部写 stderr，
+# 在 ErrorActionPreference=Stop 下会被 PowerShell 当成 NativeCommandError 直接中断脚本。
+# 因此改为 Continue，并在每个关键步骤后显式校验返回值（安装结果用正则匹配、授权用 dumpsys 复核）。
+$ErrorActionPreference = "Continue"
 $package = "com.kidslock.tv"
+$guardPackage = "com.kidslock.guard"
+$wakePackage = "com.kidslock.wake"
 $activity = "$package/.ui.LockActivity"
 $a11yComponent = "$package/$package.service.LockAccessibilityService"
 $adminComponent = "$package/$package.service.LockDeviceAdmin"
+
+# 仓库根目录。注意：必须定义在这里，不能定义在函数里——函数内变量不对外可见。
+$repo = Split-Path -Parent $PSScriptRoot
 
 function Write-Step([string]$text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }
 function Write-Ok([string]$text) { Write-Host "  [OK]   $text" -ForegroundColor Green }
@@ -97,10 +108,10 @@ Write-Ok "adb : $adbExe"
 Write-Ok "apk : $apkPath"
 Write-Ok "目标: $target"
 
-& $adbExe start-server | Out-Null
+& $adbExe start-server 2>&1 | Out-Null
 
 Write-Step "连接电视"
-& $adbExe connect $target | Out-Null
+& $adbExe connect $target 2>&1 | Out-Null
 $connected = $false
 for ($i = 0; $i -lt $WaitSeconds; $i++) {
     $line = (& $adbExe devices) -split "`n" | Where-Object { $_ -match [regex]::Escape($target) }
@@ -113,9 +124,11 @@ for ($i = 0; $i -lt $WaitSeconds; $i++) {
 if (-not $connected) {
     throw "连接失败。请确认：电视已开机、已开启 ADB 调试、与本机同一局域网、屏幕上已允许调试授权。"
 }
-Write-Ok "已连接（$((& $adbExe -s $target shell getprop ro.product.model) | Out-String).Trim()）"
+Write-Ok "已连接"
 
 Write-Step "安装 APK（覆盖安装，授予运行时权限）"
+$model = ((& $adbExe -s $target shell getprop ro.product.model) | Out-String).Trim()
+Write-Ok "机型：$model"
 $install = & $adbExe -s $target install -r -g -t $apkPath 2>&1 | Out-String
 if ($install -match "Success") {
     Write-Ok "安装成功"
@@ -128,7 +141,7 @@ if ($install -match "Success") {
 
 # 先启动应用：am force-stop 会被系统清掉无障碍授权，所以后续一律不再 force-stop。
 Write-Step "启动应用"
-& $adbExe -s $target shell am start -n $activity | Out-Null
+& $adbExe -s $target shell am start -n $activity 2>&1 | Out-Null
 Start-Sleep -Seconds 3
 $pidText = ((& $adbExe -s $target shell pidof $package) | Out-String).Trim()
 if ($pidText) { Write-Ok "进程已启动 pid=$pidText" } else { Write-Warn "进程未启动，界面可能仍在初始化" }
@@ -161,7 +174,7 @@ if ($adminActive) {
     Write-Warn "设备管理员未生效：该系统 ROM 屏蔽 adb 激活，可忽略；不影响锁屏与拦截"
 }
 
-Write-Step "安装守护包（独立 APK：主应用被小米 force-stop 后 15 秒内自动拉活）"
+Write-Step "安装守护包（独立 APK：主应用被小米 force-stop 后自动拉活）"
 # 参考开源项目 StudyOnTV 的保活思路并自动化：force-stop 只针对主包，
 # 守护包的前台服务循环向 KeepAliveReceiver 发显式广播（FLAG_INCLUDE_STOPPED_PACKAGES
 # 可穿透 stopped state），拉活后主应用按「重启跟随」续接观看时长。
@@ -171,8 +184,8 @@ if (Test-Path $guardPath) {
     if ($guardInstall -match "Success") {
         # 一次性授予写系统设置：小米电视会周期性撤销无障碍授权，守护包靠它自动补回。
         # 该权限随覆盖安装保留，只需授权一次；失败时守护包降级为不补授权。
-        & $adbExe -s $target shell pm grant com.kidslock.guard android.permission.WRITE_SECURE_SETTINGS 2>&1 | Out-Null
-        & $adbExe -s $target shell am broadcast -n com.kidslock.guard/.GuardReceiver -a com.kidslock.guard.ALARM_TICK | Out-Null
+        & $adbExe -s $target shell pm grant $guardPackage android.permission.WRITE_SECURE_SETTINGS 2>&1 | Out-Null
+        & $adbExe -s $target shell am broadcast -n "$guardPackage/.GuardReceiver" -a com.kidslock.guard.WAKE | Out-Null
         Write-Ok "守护包已安装并启动（每 15 秒巡检 + 无障碍授权自愈）"
     } else {
         Write-Warn "守护包安装失败：$guardInstall"
@@ -180,6 +193,47 @@ if (Test-Path $guardPath) {
 } else {
     Write-Warn "未找到守护包 APK（guard-debug.apk），先执行 gradlew :guard:assembleDebug；缺少它时主应用被杀后不会自动恢复"
 }
+
+Write-Step "安装唤醒包（零进程兜底：待机不占进程，亮屏广播一到即冷启动主应用）"
+# 2026-11-09 实证：熄屏（STR 待机）的同一秒 PowerManagerService 就会 killAllThirdApp
+# 把主应用和带前台服务的守护包一起 force-stop，包被置 stopped=true，闹钟被清、
+# 静态广播不再投递——所以「带进程的保活」在这台机器上必然失效。
+# 兜底方案是一个 targetSdk=25、无任何常驻组件的 APK：待机期间进程数为 0，不会被判为
+# 需清理的第三方应用，因此不会进入 stopped；亮屏时订阅的普通广播可以直接冷启动它，
+# 它再 startActivity 把主应用带回前台（顺带唤醒守护包）。
+$wakePath = Join-Path $repo "tv\wake\build\outputs\apk\debug\wake-debug.apk"
+if (Test-Path $wakePath) {
+    $wakeInstall = & $adbExe -s $target install -r -g -t $wakePath 2>&1 | Out-String
+    if ($wakeInstall -match "Success") {
+        & $adbExe -s $target shell appops set $wakePackage SYSTEM_ALERT_WINDOW allow | Out-Null
+        Write-Ok "唤醒包已安装"
+    } else {
+        Write-Warn "唤醒包安装失败：$wakeInstall"
+    }
+} else {
+    Write-Warn "未找到唤醒包 APK（wake-debug.apk），先执行 gradlew :wake:assembleDebug；缺少它时待机被强停后无法自愈"
+}
+
+Write-Step "关闭省电管控（关键：不加白名单，熄屏必被清理器强停）"
+# 三项缺一不可，实测缺任意一项都会重新出现「反复开关机后不再拉起」：
+#   1. deviceidle whitelist    —— 允许待机期间不被判定为需清理
+#   2. RUN_ANY_IN_BACKGROUND   —— 允许后台活动（否则受限后前台服务起不来）
+#   3. standby-bucket active   —— 应用待机分组设为「活跃」，避免进入 rare/restricted
+# 加入后 dumpsys 里不再是 Force stopping，守护包能做到 stopped=false 常驻，
+# 从而保住「动态注册的 SCREEN_ON」这条最快的唤醒通道。
+foreach ($p in @($package, $guardPackage, $wakePackage)) {
+    & $adbExe -s $target shell cmd deviceidle whitelist "+$p" 2>&1 | Out-Null
+    & $adbExe -s $target shell cmd appops set $p RUN_ANY_IN_BACKGROUND allow 2>&1 | Out-Null
+    & $adbExe -s $target shell am set-standby-bucket $p active 2>&1 | Out-Null
+}
+$idleWhite = ((& $adbExe -s $target shell cmd deviceidle whitelist) | Out-String)
+$whiteOk = ($idleWhite -match [regex]::Escape($guardPackage)) -and ($idleWhite -match [regex]::Escape($wakePackage))
+if ($whiteOk) {
+    Write-Ok "三个包均已加入省电白名单"
+} else {
+    Write-Warn "省电白名单未完全生效，请检查 ROM 是否屏蔽 cmd deviceidle"
+}
+
 
 if ($DeviceOwner) {
     Write-Step "设置设备所有者（可选项，通常需要恢复出厂且无账号）"
@@ -193,7 +247,7 @@ if ($DeviceOwner) {
 
 Write-Step "刷新界面"
 # 再次 am start 触发 onResume，让权限状态马上刷新（不要用 force-stop）。
-& $adbExe -s $target shell am start -n $activity | Out-Null
+& $adbExe -s $target shell am start -n $activity 2>&1 | Out-Null
 Start-Sleep -Seconds 2
 
 Write-Step "自检"
@@ -203,12 +257,19 @@ $a11y = ((& $adbExe -s $target shell settings get secure enabled_accessibility_s
 $owners = ((& $adbExe -s $target shell dpm list owners) | Out-String)
 $version = ((& $adbExe -s $target shell dumpsys package $package) | Select-String -Pattern "versionName=" | Select-Object -First 1)
 
+$wakeVersion = ((& $adbExe -s $target shell dumpsys package $wakePackage) | Select-String -Pattern "versionName=" | Select-Object -First 1)
+$guardStopped = ((& $adbExe -s $target shell dumpsys package $guardPackage) | Select-String -Pattern "stopped=" | Select-Object -First 1)
+$wakeStopped = ((& $adbExe -s $target shell dumpsys package $wakePackage) | Select-String -Pattern "stopped=" | Select-Object -First 1)
+
 $rows = @(
     [pscustomobject]@{ 项目 = "悬浮窗（可选）"; 状态 = if ($overlay -match "allow") { "已开启" } else { "未开启" } },
     [pscustomobject]@{ 项目 = "使用情况访问（可选）"; 状态 = if ($usage -match "allow") { "已开启" } else { "未开启" } },
     [pscustomobject]@{ 项目 = "无障碍服务（必需）"; 状态 = if ($a11y -match [regex]::Escape($package)) { "已开启" } else { "未开启" } },
     [pscustomobject]@{ 项目 = "设备管理员（可选）"; 状态 = if ($adminActive) { "已激活" } else { "未激活" } },
-    [pscustomobject]@{ 项目 = "设备所有者（可选）"; 状态 = if ($owners -match [regex]::Escape($package)) { "已启用" } else { "未启用" } }
+    [pscustomobject]@{ 项目 = "设备所有者（可选）"; 状态 = if ($owners -match [regex]::Escape($package)) { "已启用" } else { "未启用" } },
+    [pscustomobject]@{ 项目 = "省电白名单（必需）"; 状态 = if ($whiteOk) { "已加入" } else { "未加入" } },
+    [pscustomobject]@{ 项目 = "守护包 stopped"; 状态 = if ("$guardStopped" -match "stopped=false") { "正常(false)" } else { "需唤醒(false 为佳)" } },
+    [pscustomobject]@{ 项目 = "唤醒包 stopped"; 状态 = if ("$wakeStopped" -match "stopped=false") { "正常(false)" } else { "待亮屏后自愈" } }
 )
 $rows | Format-Table -AutoSize | Out-String | Write-Host
 

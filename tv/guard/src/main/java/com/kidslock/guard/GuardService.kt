@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 
 /**
  * 常驻前台服务：每 15 秒向主应用发一条显式拉活广播。
@@ -28,6 +29,14 @@ class GuardService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
+            // 待机（STR）期间静默等待：本包已加入系统省电白名单（装机脚本写入），
+            // 不再被清理器 force-stop，因此可以一直活着等 SCREEN_ON 动态广播。
+            // 注意 SCREEN_ON 是 FLAG_RECEIVER_REGISTERED_ONLY，只有活着的进程能收到，
+            // 所以「待机常驻」是唤醒的第一通道；退出反而会让通道彻底断掉。
+            if (!isInteractive()) {
+                handler.postDelayed(this, INTERVAL_MILLIS)
+                return
+            }
             // 待机期间照常拉活主应用：主应用只保留服务、不显示界面
             // （LockOverlayService 在熄屏时不覆盖锁屏页），这样它能活到系统
             // suspend，唤醒瞬间动态注册的 SCREEN_ON 就能立刻把答题页恢复出来。
@@ -38,10 +47,30 @@ class GuardService : Service() {
             // WRITE_SECURE_SETTINGS（装机时 pm grant 一次性授予，随覆盖安装保留）
             // 就顺手补回来；没授权时这里抛 SecurityException 被吞掉，行为同旧版。
             restoreAccessibility()
-            // 闹钟兜底同时续期：服务意外被杀后，下次闹钟仍会启动本服务。
-            GuardReceiver.scheduleNextAlarm(this@GuardService)
+            // 不再排兜底闹钟：待机中闹钟会把进程叫醒，随即被清理器强停并置
+            // stopped state，反而砸掉整条唤起链路。唤醒由 com.kidslock.wake 负责。
             handler.postDelayed(this, INTERVAL_MILLIS)
         }
+    }
+
+    private fun isInteractive(): Boolean {
+        val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return power?.isInteractive ?: true
+    }
+
+    /**
+     * 立刻退出：先撤闹钟再去掉前台通知，最后在独立线程里杀进程。
+     * 必须用独立线程——stopSelf() 触发的 onDestroy 会清空 handler，
+     * 用 Handler 排的退出动作会被一起取消，进程只退化成 cached 仍会被清理器杀掉。
+     */
+    private fun exitNow(reason: String) {
+        Log.i(TAG, "exit: $reason")
+        runCatching { stopForeground(true) }
+        stopSelf()
+        Thread {
+            Thread.sleep(100L)
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }.start()
     }
 
     /**
@@ -93,6 +122,7 @@ class GuardService : Service() {
                 }
             )
         }
+        // 待机中被拉起也保持存活：等 SCREEN_ON 动态广播（registered-only）。
     }
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -101,7 +131,6 @@ class GuardService : Service() {
                 Intent.ACTION_SCREEN_ON -> {
                     // 唤醒即拉活主应用，不等 15 秒周期。
                     GuardReceiver.wakeMainApp(this@GuardService)
-                    GuardReceiver.scheduleNextAlarm(this@GuardService)
                 }
 
                 Intent.ACTION_SCREEN_OFF -> standbyExit()
@@ -109,21 +138,15 @@ class GuardService : Service() {
         }
     }
 
-    /** 熄屏后主动退出，避免被系统 force-stop 置为 stopped state。 */
+    /**
+     * 熄屏不再退出。
+     *
+     * 2026-11-09 实证：加入系统省电白名单（`cmd deviceidle whitelist +pkg`）后，
+     * 小米清理器不再 force-stop 本包，`stopped` 保持 false；而 SCREEN_ON 是
+     * registered-only 广播，只有活着的进程收得到——退出等于自断唤醒通道。
+     */
     private fun standbyExit() {
-        // 必须在独立线程里做延时退出：stopSelf() 会触发 onDestroy，那里会
-        // handler.removeCallbacksAndMessages(null)，用 Handler 排的退出动作会被清掉，
-        // 进程只退化成 cached 仍被 force-stop（2026-11-08 实测 stopped=true 复发）。
-        handler.postDelayed({
-            val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-            if (power?.isInteractive == true) return@postDelayed
-            runCatching { stopForeground(true) }
-            stopSelf()
-            Thread {
-                Thread.sleep(200L)
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }.start()
-        }, STANDBY_EXIT_DELAY_MILLIS)
+        // 保留钩子：后续如果发现白名单失效，可在这里恢复「主动退出」策略。
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -169,12 +192,15 @@ class GuardService : Service() {
     }
 
     companion object {
+        const val TAG = "KidsLockGuard"
         const val CHANNEL_ID = "guard"
         const val NOTIFICATION_ID = 1
         const val INTERVAL_MILLIS = 15_000L
         const val FIRST_TICK_DELAY_MILLIS = 1_000L
         /** 熄屏后多久主动退出（实测小米在熄屏后约 1.6 秒 force-stop）。 */
-        const val STANDBY_EXIT_DELAY_MILLIS = 400L
+        const val STANDBY_EXIT_DELAY_MILLIS = 120L
+        /** 熄屏/启动瞬间的判定宽限：屏幕状态翻转有几十到几百毫秒的延迟。 */
+        const val STANDBY_GRACE_MILLIS = 1_200L
 
         /** 主应用的无障碍服务组件名，必须与 AndroidManifest 声明一致。 */
         const val A11Y_COMPONENT =

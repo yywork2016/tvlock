@@ -243,3 +243,56 @@ adb shell pm grant com.kidslock.guard android.permission.WRITE_SECURE_SETTINGS
 - 闹钟压到 5 秒会让待机功耗略增（CPU 每 5 秒唤醒约百毫秒）。
 - 若彻底断电重启：`stopped=false` 时 BOOT_COMPLETED 正常投递，链路不受影响。
 - 重装 APK 仍须跑 `tools/provision-tv.ps1`（重授无障碍 + 设备管理员 + 启动守护）。
+
+---
+
+## 2026-11-09 推翻上一版：待机「主动退出」来不及，改为「白名单 + 零进程唤醒包」
+
+### 上一版为什么失效
+`2026-11-08` 的「熄屏后 400ms 主动退出」只在**部分**待机里成立。用户补充复现路径为
+「**答题完成、主页出现倒计时后**反复开关机」，重新抓 am_kill 发现：
+
+```
+power_screen_broadcast_send（熄屏）
+同一秒  PowerManagerService: killAllThirdApp → Force stopping com.kidslock.tv (from pid 561)
+同一秒  PowerManagerService: killAllThirdApp → Force stopping com.kidslock.guard
+```
+
+清理器在**熄屏广播的同一秒**就把所有第三方应用 force-stop，包被置 `stopped=true`。
+任何「收到 SCREEN_OFF 再自己退出」的策略都跑不过它；闹钟被清、静态广播不再投递、
+`SCREEN_ON` 本身又是 `FLAG_RECEIVER_REGISTERED_ONLY`（`dumpsys activity broadcasts`
+里 `flg=0x50200010`），冷进程的静态 receiver 永远收不到，adb 也伪造不了
+（`SecurityException: not allowed to send broadcast android.intent.action.SCREEN_ON from uid=2000`）。
+
+### 现在这套（三条腿，缺一条就复发）
+1. **省电白名单**：`cmd deviceidle whitelist +<pkg>`、`cmd appops set <pkg>
+   RUN_ANY_IN_BACKGROUND allow`、`am set-standby-bucket <pkg> active`，三个包都加。
+   加完日志里不再出现 `Force stopping com.kidslock.guard`，待机常驻 `stopped=false`。
+2. **守护包待机常驻**，靠**动态注册**的 SCREEN_ON 立刻拉活（动态注册不受
+   REGISTERED_ONLY 限制）。守护包里的闹钟已全部删除——待机闹钟只会把进程叫醒再被杀。
+3. **零进程唤醒包 `com.kidslock.wake`**（targetSdk 25、无前台服务、无常驻组件）：
+   待机期间进程数恒为 0 → 不会进 `stopped`；亮屏时收到可达的普通广播（flg=0x10）后
+   `startActivity(LockActivity)` 把主应用带回前台，再显式广播拉守护包，然后 800ms 自杀
+   回到零进程。实测能送达的广播：
+   `com.xiaomi.miplay.action.PLAY_VIDEO_CHANGE`、`com.xiaomi.miplay.action.screensaver`、
+   `com.xiaomi.miplay.intent.action.lock_screen`、`mitv.exit.xiaoai_mode`、
+   `mitv.goto.xiaoai_mode`、`mtk.intent.notify`、`PATCHWALL_START_COMPLETED`。
+   自检用自定义 `com.kidslock.wake.PING`（受保护广播 adb 发不出去）。
+
+补充：`AppsRelaunchController: Refused to start foreground service ...
+caller=com.kidslock.tv, isCallerSystem=false` —— 小米拒绝后台应用起 FGS，
+所以唤醒包必须**先 startActivity**，不能只 startService。
+
+### 副产物 bug（0.3.3 修）
+应用被拉起来后虽然活了，但**回到答题页**：`DeviceLink.onBound()` 在进程重启后
+会重调 `SessionController.completeLocalSetup()`，而它无条件 `beginRound()`
+（`commitLockState(true, 0)`）；`onChildrenUpdated()` 在档案首次同步时也会 `beginRound()`。
+两处都会把已落盘的观看时段清零。改为：已有会话时走 `start()` 的续看判定 / 只 `publish()`，
+仅首次配置或真正换人时才重开一轮。
+
+### 验收（0.3.3 / guard 1.3.0 / wake 1.0.0，小米电视 192.168.1.100）
+真实答题进入观看期后，电源键开关机 8 轮 + 4 轮：
+```
+c1..c4  sleep(rem=a) → wake(rem=b) locked=false chip=1 main=[非空]   // a==b，熄屏不扣时间
+```
+唤醒后右上角挂件正常显示 `09:00 → 05:09`，时长连续、不断档、不重启回合。

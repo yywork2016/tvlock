@@ -99,6 +99,20 @@ class LockOverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             if (!initialized) return
+            // 屏幕广播可能丢：进程常在唤醒瞬间才被拉起，此时 SCREEN_ON 已经发完，
+            // 只信广播会永远停在「熄屏」分支，界面和倒计时再也不出现。
+            // 每 500ms 用系统电源态兜底对齐一次。
+            val interactive = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            if (interactive != screenOn) {
+                screenOn = interactive
+                AppGraph.session.setScreenOn(interactive)
+                if (interactive) {
+                    requestReassert("poll_screen_on", 300L)
+                } else {
+                    scheduleStandbyExit()
+                }
+                syncSurfaces()
+            }
             // 熄屏（待机）期间既不倒计时也不累计用量，避免没人看电视还在扣时间。
             if (screenOn) {
                 AppGraph.session.tick()

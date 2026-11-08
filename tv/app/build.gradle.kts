@@ -19,9 +19,10 @@ android {
         applicationId = "com.kidslock.tv"
         minSdk = 24
         targetSdk = 34
-        // 0.3.1：出题去重分层——答对过的题不再优先重复，只有错题才会再次下发。
-        versionCode = 13
-        versionName = "0.3.1"
+        // 0.3.3：开关机被拉起来后不再清零观看时段（DeviceLink 重连/档案同步不再重开一轮）。
+        // 0.3.2：待机唤醒兜底——屏幕态轮询自愈，修复反复开关电视后界面不再出现。
+        versionCode = 15
+        versionName = "0.3.3"
         buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 

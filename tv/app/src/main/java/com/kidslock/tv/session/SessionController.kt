@@ -155,6 +155,7 @@ class SessionController(
         startUnlocked(config.remainingSeconds.toInt())
     }
     fun completeLocalSetup() {
+        val firstSetup = !config.setupDone
         config.setupDone = true
         if (config.parentPaused) {
             phase = LockPhase.PARENT_PAUSED
@@ -167,6 +168,25 @@ class SessionController(
                 child?.let { config.lastChildId = it.id }
             } else {
                 phase = LockPhase.CHILD_SELECT
+                publish()
+                return
+            }
+        }
+        // 这个方法不只在「首次配置完成」时调用：进程每次重启，DeviceLink 握手成功后
+        // 只要当前不是活跃会话（典型情况是服务还没跑起来、phase 还停在初始 PAIRING）
+        // 就会再调一次（DeviceLink.onBound）。原来这里无条件 beginRound()，于是每次
+        // 开关机把应用拉起来，已落盘的观看时段都会被清零、退回答题页——孩子刚答对
+        // 一关机就被要求重新答题。已有会话时一律走 start() 的续看判定，绝不无条件清零。
+        if (!firstSetup) {
+            if (!started) {
+                start(fromBoot = true)
+                return
+            }
+            if (phase == LockPhase.UNLOCKED && remainingSeconds > 0) {
+                publish()
+                return
+            }
+            if (phase == LockPhase.LOCKED && question != null) {
                 publish()
                 return
             }
@@ -202,6 +222,7 @@ class SessionController(
             publish()
             return
         }
+        val previousId = current?.id
         val next = Children.find(config.lastChildId)
             ?: Children.find(config.defaultChildId)
             ?: Children.all.singleOrNull()
@@ -209,6 +230,14 @@ class SessionController(
         if (next != null) {
             config.lastChildId = next.id
             if (config.defaultChildId == null) config.defaultChildId = next.id
+            // 进程刚被拉起时 Children 还是空的，档案同步到达才会走到这里。
+            // 此时正在观看的会话必须原样保留，否则「开关机 → 拉起来 → 又回答题页」；
+            // 只有真正换人（档案 ID 变了）才重开一轮。
+            val watching = phase == LockPhase.UNLOCKED && remainingSeconds > 0
+            if (watching && (previousId == null || previousId == next.id)) {
+                publish()
+                return
+            }
             when (phase) {
                 // 档案换了就等于换人看，正在进行的答题/倒计时不能延续。
                 LockPhase.LOCKED, LockPhase.UNLOCKED -> beginRound()

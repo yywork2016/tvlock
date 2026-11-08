@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "KidsLockTV"
 include(":app")
 include(":guard")
+include(":wake")

@@ -1,68 +1,70 @@
 package com.kidslock.guard
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
+import android.util.Log
 
 /**
  * StudyOnTV（题了个题）开源项目同类问题参考后的守护实现。
  *
  * 参考：github.com/chadyi/StudyOnTV docs/install.md —— 其方案是
  * 「自启动/后台白名单 + 开机广播 + 承认系统强制停止无解，需人工重开」。
- * 本守护在其基础上补齐自动化：小米电视清理器 force-stop 主应用后
- * （解锁进入观看期时可能发生），由本包按周期把主应用拉活。
  *
- * 原理：
- * - force-stop 只作用于 com.kidslock.tv：置 stopped state + 取消其闹钟；
- *   本包（独立 UID）的闹钟与前台服务不受影响。
- * - 显式广播 + FLAG_INCLUDE_STOPPED_PACKAGES 可穿透主应用的 stopped state，
- *   主应用进程被重新拉起并恢复前台服务。
- * - 主应用恢复后按「重启跟随」续接观看时长；锁定态则由其服务自动覆盖答题页。
+ * 2026-11-09 实测补充：小米电视熄屏（STR 待机）的同一秒，系统清理器就会
+ * `Force stopping` 所有仍在运行的第三方应用，并把包置为 stopped state。
+ * 本包带前台服务，熄屏时必然在运行，因此**必然被强制停止**；
+ * 之后它的闹钟被清空、静态广播不再投递，任何自救都无效。
+ *
+ * 所以本包不再尝试自己复活（以前的 5 秒闹钟反而会在待机中把进程叫醒，
+ * 让清理器再强停一次），唤醒完全交给独立、待机零进程的 `com.kidslock.wake`：
+ * 它在亮屏时用显式广播（FLAG_INCLUDE_STOPPED_PACKAGES）把本包重新拉起来。
+ *
+ * 本包职责因此收敛为：
+ * - 亮屏后常驻前台服务，每 15 秒拉活主应用（观看期主应用会被反复 force-stop）；
+ * - 顺手补齐被小米清掉的无障碍授权。
  */
 class GuardReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
+        val action = intent.action ?: return
+        Log.i(TAG, "action=$action interactive=${powerInteractive(context)}")
+
+        when (action) {
+            // 唤醒包 / 开机 / 亮屏：启动前台服务。
+            // 亮屏瞬间 isInteractive 可能还没翻转，GuardService 内有 1.2 秒宽限重检。
+            ACTION_WAKE,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            ACTION_TICK,
             QUICKBOOT_POWERON,
-            HTC_QUICKBOOT_POWERON -> {
-                // 前台服务为主通道（进程不被缓存冻结，循环发拉活广播）；
-                // 闹钟兜底续期，服务意外被杀时下次闹钟会重新拉起服务。
-                GuardService.start(context)
-                scheduleNextAlarm(context)
-            }
-
-            // 待机唤醒。电视遥控器关机是 STR 待机（不是重启），
-            // 系统不发 BOOT_COMPLETED，只发下面这些屏幕/私有广播。
-            // 收到后立刻拉活主应用，不等下一个 15 秒 tick。
+            HTC_QUICKBOOT_POWERON,
             Intent.ACTION_SCREEN_ON,
             Intent.ACTION_USER_PRESENT,
             STR_BOOT_COMPLETED,
             MITV_BOOT_COMPLETED,
             PATCHWALL_START_COMPLETED -> {
-                GuardService.start(context)
                 wakeMainApp(context)
-                scheduleNextAlarm(context)
+                GuardService.start(context)
             }
 
             Intent.ACTION_SCREEN_OFF -> {
-                // 熄屏不清除任何东西：小米的关机清理会在这之后 force-stop 我们，
-                // 主动退出也来不及（实测清理发生在 power_sleep_requested 前 34ms）。
+                // 熄屏不动任何东西：清理器会立刻强停本包（stopped=true），
+                // 这是当前 ROM 的既定行为，靠唤醒包在下次亮屏时重建。
             }
         }
     }
 
+    private fun powerInteractive(context: Context): Boolean {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return power?.isInteractive ?: true
+    }
+
     companion object {
-        const val ACTION_TICK = "com.kidslock.guard.ALARM_TICK"
+        const val TAG = "KidsLockGuard"
+        const val ACTION_WAKE = "com.kidslock.guard.WAKE"
         const val ACTION_KEEP_ALIVE = "com.kidslock.tv.action.KEEP_ALIVE"
         const val MAIN_PACKAGE = "com.kidslock.tv"
         const val MAIN_RECEIVER = "com.kidslock.tv.service.KeepAliveReceiver"
-        const val REQUEST_CODE = 1001
 
         /** 小米电视快速开机 / STR 待机恢复 / 桌面启动完成。 */
         const val QUICKBOOT_POWERON = "android.intent.action.QUICKBOOT_POWERON"
@@ -70,16 +72,6 @@ class GuardReceiver : BroadcastReceiver() {
         const val STR_BOOT_COMPLETED = "mitv.action.STR_BOOT_COMPLETED"
         const val MITV_BOOT_COMPLETED = "mitv.intent.action.BOOT_COMPLETED"
         const val PATCHWALL_START_COMPLETED = "com.mitv.tvhome.action.PATCHWALL_START_COMPLETED"
-
-        /** 前台服务主周期 15 秒；闹钟兜底 5 秒。
-         *
-         * 闹钟刻意压到 5 秒：遥控器关电视是 STR 待机，熄屏后会被系统清理，
-         * 之后唤醒时 SCREEN_ON 静态广播并不可靠（实测有时 115ms 内送达、
-         * 有时完全收不到，只能等兜底闹钟）。5 秒能保证「关掉再打开」
-         * 这类快速开关也有机会把服务拉起来，唤醒体验接近即时。
-         * 电视待机时 CPU 每 5 秒唤醒约百毫秒，功耗增量可忽略。
-         */
-        const val BACKUP_INTERVAL_MILLIS = 5_000L
 
         /**
          * 拉活主应用。进程存活时这条广播是幂等空操作（服务已在运行），
@@ -93,22 +85,7 @@ class GuardReceiver : BroadcastReceiver() {
             runCatching { context.sendBroadcast(intent) }
         }
 
-        fun scheduleNextAlarm(context: Context) {
-            val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pending = PendingIntent.getBroadcast(
-                context,
-                REQUEST_CODE,
-                Intent(ACTION_TICK).setClassName(context.packageName, GuardReceiver::class.java.name),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            manager.setExactAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + BACKUP_INTERVAL_MILLIS,
-                pending
-            )
-        }
-
-        /** 首次安装 / 手动启用时调用一次，启动前台服务与闹钟兜底。 */
+        /** 首次安装 / 手动启用时调用一次，启动前台服务。 */
         fun start(context: Context) {
             GuardService.start(context)
         }

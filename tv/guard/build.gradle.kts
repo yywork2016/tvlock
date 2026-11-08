@@ -16,8 +16,8 @@ android {
         // （2026-11-08 实证：唤醒仅 am_proc_start 了 smartpanel 的 BootReceiver）。
         // 同时顺带免除 SCHEDULE_EXACT_ALARM 与后台 FGS 限制。
         targetSdk = 25
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     buildTypes {
