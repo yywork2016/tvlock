@@ -21,8 +21,10 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,8 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -53,9 +58,10 @@ import com.kidslock.tv.ui.screens.ParentPausedScreen
 import com.kidslock.tv.ui.screens.PairingScreen
 import com.kidslock.tv.ui.screens.QuizScreen
 import com.kidslock.tv.ui.screens.TodayEndScreen
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import com.kidslock.tv.ui.theme.KidsLockColors
 import com.kidslock.tv.ui.theme.KidsLockTheme
-import kotlinx.coroutines.delay
 
 /**
  * 唯一的锁屏界面（S0/S1/S2/S4/S5）。
@@ -319,7 +325,11 @@ class LockActivity : ComponentActivity() {
                     ui = ui,
                     showExplanation = AppGraph.config.explanationEnabled,
                     selectedState = quizSelectedState,
-                    onAnswer = { index -> AppGraph.session.answer(index) },
+                    onPick = { index ->
+                        // 触摸作答：先把选中框落到被点的选项，再提交。
+                        quizSelected = index
+                        AppGraph.session.answer(index)
+                    },
                     onDismissWrong = { AppGraph.session.dismissWrongFeedback() }
                 )
 
@@ -333,6 +343,24 @@ class LockActivity : ComponentActivity() {
                 )
 
                 LockPhase.UNLOCKED -> Unit
+            }
+
+            // 平板/手机没有 MENU 键，家长入口改成「右上角长按 2.5 秒」。
+            // 与电视端一致：不留可见入口、短按不响应，孩子不会误触。
+            if (!parentGate && !parentPanel) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(96.dp)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onPress = {
+                                    val released = withTimeoutOrNull(2500) { tryAwaitRelease() }
+                                    if (released == null) openParentGate(null)
+                                }
+                            )
+                        }
+                )
             }
 
             if (parentGate) {

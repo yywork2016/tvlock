@@ -6,6 +6,7 @@ import com.kidslock.tv.core.AppGraph
 import com.kidslock.tv.core.ChildProfile
 import com.kidslock.tv.core.Children
 import com.kidslock.tv.core.ConfigStore
+import com.kidslock.tv.core.DeviceHealth
 import com.kidslock.tv.core.LockPhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -254,7 +255,8 @@ class DeviceLink(
             while (isActive) {
                 delay(HEARTBEAT_INTERVAL)
                 try {
-                    val beat = api.heartbeat()
+                    // 每次心跳附带能力快照：家长端能按项看到悬浮窗/无障碍/后台保活状态。
+                    val beat = api.heartbeat(DeviceHealth.snapshot())
                     // 心跳成功即在线：状态机据此恢复正常时长与轮次规则。
                     AppGraph.session.offlineMode = false
                     // 用服务端时间校准本地时钟，防止改系统日期刷每日额度 / 解 PIN 锁定。

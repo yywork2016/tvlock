@@ -1,5 +1,6 @@
 package com.kidslock.tv.ui.screens
 
+import android.content.pm.PackageManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +35,7 @@ import com.kidslock.tv.core.FeedbackKind
 import com.kidslock.tv.core.SessionUi
 import com.kidslock.tv.core.gradeLabel
 import com.kidslock.tv.ui.components.TvButton
+import com.kidslock.tv.ui.components.tapClick
 import com.kidslock.tv.ui.theme.KidsLockColors
 
 /** S2 答题页：题干一次性呈现，选中即提交，不允许跳过。 */
@@ -41,12 +44,15 @@ fun QuizScreen(
     ui: SessionUi,
     showExplanation: Boolean,
     selectedState: State<Int>,
-    onAnswer: (Int) -> Unit,
+    onPick: (Int) -> Unit,
     onDismissWrong: () -> Unit
 ) {
     // 在 QuizScreen 内部读取选中状态：读取点就在本组合范围内，
     // 索引变化时一定能触发本页重组（外部读到的值再传参可能被跳过）。
     val selected = selectedState.value
+    // 平板/手机没有方向键，操作提示按设备能力切换。
+    val touchDevice = LocalContext.current.packageManager
+        .hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     val question = ui.question
     // 答题反馈期间隐藏选中框，避免遮罩下误触；冷却期仍保留选中，仅仅忽略提交。
     val inputLocked = ui.feedback != FeedbackKind.NONE
@@ -109,6 +115,7 @@ fun QuizScreen(
                                         OptionCard(
                                             text = "${'A' + optionIndex}. ${question.options[optionIndex]}",
                                             selected = !inputLocked && selected == optionIndex,
+                                            onTap = { if (!inputLocked) onPick(optionIndex) },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(82.dp)
@@ -136,7 +143,7 @@ fun QuizScreen(
                 // 家长入口刻意不在这里提示（方案 §TV-10「普通操作不可见入口」）：
                 // 孩子看不到入口，也就不会去试着按。家长侧引导在配对页与小程序里。
                 Text(
-                    text = "方向键选择，OK 键确认",
+                    text = if (touchDevice) "点按选项即可作答" else "方向键选择，OK 键确认",
                     fontSize = 12.sp,
                     color = KidsLockColors.muted
                 )
@@ -158,6 +165,7 @@ fun QuizScreen(
 private fun OptionCard(
     text: String,
     selected: Boolean,
+    onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -184,7 +192,8 @@ private fun OptionCard(
         modifier = modifier
             .clip(shape)
             .background(fill)
-            .border(ringWidth, ringColor, shape),
+            .border(ringWidth, ringColor, shape)
+            .tapClick(enabled = true, onClick = onTap),
         contentAlignment = Alignment.Center
     ) {
         Text(

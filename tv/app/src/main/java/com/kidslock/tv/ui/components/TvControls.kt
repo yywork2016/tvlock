@@ -3,6 +3,7 @@ package com.kidslock.tv.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,6 +74,7 @@ fun FocusableSurface(
                 }
             }
             .focusable(enabled)
+            .tapClick(enabled, onClick)
             .clip(shape)
             .background(targetFill)
             .border(1.dp, KidsLockColors.line, shape),
@@ -96,6 +99,16 @@ fun FocusableSurface(
         }
     }
 }
+
+/** 触摸屏点击：与遥控器按键通道并行，互不干扰（平板没有方向键时靠它）。 */
+internal fun Modifier.tapClick(enabled: Boolean, onClick: () -> Unit): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        pointerInput(onClick) {
+            detectTapGestures(onTap = { onClick() })
+        }
+    }
 
 @Composable
 fun TvButton(

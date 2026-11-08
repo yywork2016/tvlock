@@ -1,6 +1,7 @@
 package com.kidslock.tv.net
 
 import android.os.Build
+import com.kidslock.tv.BuildConfig
 import com.kidslock.tv.core.ConfigStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -93,7 +94,11 @@ data class GradingResult(
 data class HeartbeatResult(
     val serverTime: String,
     val configVersion: Int,
-    val wsOnline: Boolean
+    val wsOnline: Boolean,
+    /** 版本发布提示：当前 TV 版本先只解析，UI 展示由后续版本接入。 */
+    val latestVersion: String = "",
+    val updateAvailable: Boolean = false,
+    val forceUpdate: Boolean = false
 )
 
 /** 一条待上报的答题记录，clientAttemptId 是服务端幂等键。 */
@@ -202,7 +207,7 @@ class ApiClient(private val config: ConfigStore) {
             .put("brand", Build.BRAND.orEmpty())
             .put("android_version", Build.VERSION.RELEASE.orEmpty())
             .put("sdk_int", Build.VERSION.SDK_INT)
-            .put("app_version", "0.1.0-m0")
+            .put("app_version", BuildConfig.VERSION_NAME)
             .put("capabilities", JSONObject().put("overlay", true).put("sdk", Build.VERSION.SDK_INT))
         val data = call("POST", "/v1/devices/pairing-tokens", meta)
         return PairingTicket(
@@ -347,13 +352,17 @@ class ApiClient(private val config: ConfigStore) {
         call("POST", "/v1/device/state", body, auth = true)
     }
 
-    /** 7) 心跳：同时用来发现 config_version 变化。 */
-    suspend fun heartbeat(): HeartbeatResult {
-        val data = call("POST", "/v1/device/heartbeat", JSONObject(), auth = true)
+    /** 7) 心跳：发现 config_version 变化 + 上报管控能力 + 顺带取回版本提示。 */
+    suspend fun heartbeat(health: JSONObject? = null): HeartbeatResult {
+        val data = call("POST", "/v1/device/heartbeat", health ?: JSONObject(), auth = true)
+        val release = data.optJSONObject("release")
         return HeartbeatResult(
             serverTime = data.optString("server_time"),
             configVersion = data.optInt("config_version"),
-            wsOnline = data.optBoolean("ws_online")
+            wsOnline = data.optBoolean("ws_online"),
+            latestVersion = release?.optString("version").orEmpty(),
+            updateAvailable = release?.optBoolean("update_available") ?: false,
+            forceUpdate = release?.optBoolean("force_update") ?: false
         )
     }
 
