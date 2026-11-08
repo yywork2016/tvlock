@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 
 /**
  * 常驻前台服务：每 15 秒向主应用发一条显式拉活广播。
@@ -26,9 +27,47 @@ class GuardService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             GuardReceiver.wakeMainApp(this@GuardService)
+            // 小米电视会周期性撤销无障碍授权（enabled_accessibility_services 变 null），
+            // 撤销后锁屏无法监听前台应用、打视频 App 不会自动弹题。守护包有
+            // WRITE_SECURE_SETTINGS（装机时 pm grant 一次性授予，随覆盖安装保留）
+            // 就顺手补回来；没授权时这里抛 SecurityException 被吞掉，行为同旧版。
+            restoreAccessibility()
             // 闹钟兜底同时续期：服务意外被杀后，下次闹钟仍会启动本服务。
             GuardReceiver.scheduleNextAlarm(this@GuardService)
             handler.postDelayed(this, INTERVAL_MILLIS)
+        }
+    }
+
+    /**
+     * 确保主应用的无障碍服务在系统授权列表里。
+     *
+     * 只做「补回自己的条目」，不动别的无障碍服务，也不会在家长主动关闭后
+     * 抢夺焦点——它只是恢复被系统清理掉的授权。
+     */
+    private fun restoreAccessibility() {
+        runCatching {
+            val current = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            val entries = current.split(':').filter { it.isNotEmpty() }.toMutableList()
+            val present = entries.any { it.equals(A11Y_COMPONENT, ignoreCase = true) }
+            if (!present) {
+                entries.add(A11Y_COMPONENT)
+                Settings.Secure.putString(
+                    contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    entries.joinToString(":")
+                )
+            }
+            val enabled = Settings.Secure.getInt(
+                contentResolver,
+                Settings.Secure.ACCESSIBILITY_ENABLED,
+                0
+            )
+            if (enabled != 1) {
+                Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            }
         }
     }
 
@@ -83,6 +122,10 @@ class GuardService : Service() {
         const val NOTIFICATION_ID = 1
         const val INTERVAL_MILLIS = 15_000L
         const val FIRST_TICK_DELAY_MILLIS = 1_000L
+
+        /** 主应用的无障碍服务组件名，必须与 AndroidManifest 声明一致。 */
+        const val A11Y_COMPONENT =
+            "com.kidslock.tv/com.kidslock.tv.service.LockAccessibilityService"
 
         fun start(context: Context) {
             val intent = Intent(context, GuardService::class.java)

@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 装机时由 ADB 一次性 pm grant（signature|privileged|development，可授权）；
+         用于把被小米系统清掉的无障碍授权补回来。未授权时自动降级，不影响其他功能。 -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
     <application

@@ -161,3 +161,21 @@ am_proc_start: broadcast {KeepAliveReceiver} → 新进程 25995 → 心跳恢�
           → 继续观看，屏幕上没有任何锁屏页，剩余时长接着走
 22:26:5x  倒计时归零 → 自动回到答题页（孩子=梓钧，无档案选择页）
 ```
+
+## 九、无障碍授权自愈（0.2.7 守护包增强）
+
+小米电视会周期性把 `enabled_accessibility_services` 清成 null（今日已复发多次），
+清掉后锁屏无法监听前台应用，打开视频 App 不再自动弹题，小程序体检显示「失效」。
+
+守护包现在兼任自愈：每 15 秒 tick 里检查系统授权列表，
+只补回自己那一条（不动其他无障碍服务）并把 `accessibility_enabled` 置 1。
+需要的 `WRITE_SECURE_SETTINGS` 在装机时一次性授予：
+
+```
+adb shell pm grant com.kidslock.guard android.permission.WRITE_SECURE_SETTINGS
+```
+
+该权限随覆盖安装保留；未授权时 `SecurityException` 被吞掉，行为等同旧版。
+
+实测：`settings put secure enabled_accessibility_services ''` + `accessibility_enabled 0`
+→ 22 秒后自动恢复为 `com.kidslock.tv/.../LockAccessibilityService`，enabled=1。

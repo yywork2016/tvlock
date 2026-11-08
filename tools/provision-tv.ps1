@@ -169,8 +169,11 @@ $guardPath = Join-Path $repo "tv\guard\build\outputs\apk\debug\guard-debug.apk"
 if (Test-Path $guardPath) {
     $guardInstall = & $adbExe -s $target install -r -g -t $guardPath 2>&1 | Out-String
     if ($guardInstall -match "Success") {
+        # 一次性授予写系统设置：小米电视会周期性撤销无障碍授权，守护包靠它自动补回。
+        # 该权限随覆盖安装保留，只需授权一次；失败时守护包降级为不补授权。
+        & $adbExe -s $target shell pm grant com.kidslock.guard android.permission.WRITE_SECURE_SETTINGS 2>&1 | Out-Null
         & $adbExe -s $target shell am broadcast -n com.kidslock.guard/.GuardReceiver -a com.kidslock.guard.ALARM_TICK | Out-Null
-        Write-Ok "守护包已安装并启动（每 15 秒巡检）"
+        Write-Ok "守护包已安装并启动（每 15 秒巡检 + 无障碍授权自愈）"
     } else {
         Write-Warn "守护包安装失败：$guardInstall"
     }
