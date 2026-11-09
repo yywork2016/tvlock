@@ -134,6 +134,44 @@ final class AppState: ObservableObject {
         return success
     }
 
+    /// 保存「答题解锁时段」。
+    ///
+    /// 只提交这三个字段，服务端按部分更新处理，其它规则保持不动。带上 `expectedVersion`
+    /// 走乐观锁：另一位家长刚改过配置时会拿到冲突，这里明确提示刷新重试，不能假装保存成功。
+    @discardableResult
+    func updateSchedule(deviceID: String,
+                        enabled: Bool,
+                        start: String,
+                        end: String,
+                        expectedVersion: Int?) async -> Bool {
+        var success = false
+        await load {
+            do {
+                try await self.api.sendIgnoringData(
+                    "/v1/devices/\(deviceID)/config",
+                    method: "PUT",
+                    body: AnyEncodable(DeviceConfigScheduleBody(scheduleEnabled: enabled,
+                                                                scheduleStart: start,
+                                                                scheduleEnd: end,
+                                                                expectedVersion: expectedVersion))
+                )
+                success = true
+            } catch let apiError as APIError {
+                // 40901 = 配置版本冲突（另一位家长刚改过）。别吞掉，明确提示刷新。
+                if case let .server(code, _) = apiError, code == 40901 {
+                    self.errorMessage = "配置刚被其他家长改过，请下拉刷新后再保存"
+                } else {
+                    throw apiError
+                }
+            }
+            if success { await self.reloadDevices() }
+        }
+        if success {
+            toast = enabled ? "已保存：\(start)–\(end) 答题解锁" : "已关闭答题时段，恢复全天管控"
+        }
+        return success
+    }
+
     func patchDevice(deviceID: String, name: String?, note: String?) async -> Bool {
         var success = false
         await load {

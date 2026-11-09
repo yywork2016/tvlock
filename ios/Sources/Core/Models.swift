@@ -69,6 +69,28 @@ struct DeviceConfig: Decodable {
     var passRatio: Double
     var questionGroupId: String
     var version: Int
+    // 答题解锁时段；老服务端没下发时为 nil，按「未启用」处理。
+    var scheduleEnabled: Bool?
+    var scheduleStart: String?
+    var scheduleEnd: String?
+}
+
+extension DeviceConfig {
+    /// 时段开关。nil（老服务端）＝未启用＝全天要求答题，保持原来的行为。
+    var scheduleOn: Bool { scheduleEnabled ?? false }
+
+    /// 起止时间，非法值回落到 17:00–20:00，和服务端同一口径。
+    var scheduleWindow: (start: String, end: String) {
+        LockSchedule.normalized(start: scheduleStart ?? LockSchedule.defaultStart,
+                                end: scheduleEnd ?? LockSchedule.defaultEnd)
+    }
+
+    /// 此刻是否落在时段内（未启用时恒为 true：全天受控）。
+    var scheduleActiveNow: Bool {
+        guard scheduleOn else { return true }
+        let window = scheduleWindow
+        return LockSchedule.contains(start: window.start, end: window.end)
+    }
 }
 
 /// 电视端随心跳上报的管控能力快照，键名与 TV 端 DeviceHealth.kt 一致。
@@ -289,6 +311,23 @@ struct LoginBody: Encodable {
 struct DevicePatchBody: Encodable {
     var name: String?
     var note: String?
+}
+
+/// PUT /v1/devices/:id/config 的请求体：只带时段三个字段，其它配置保持服务端现值。
+/// 服务端支持部分更新，而 `expected_version` 是乐观锁——落后就返回冲突，避免
+/// 两位家长同时改配置时静默覆盖对方。
+struct DeviceConfigScheduleBody: Encodable {
+    let scheduleEnabled: Bool
+    let scheduleStart: String
+    let scheduleEnd: String
+    let expectedVersion: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case scheduleEnabled = "schedule_enabled"
+        case scheduleStart = "schedule_start"
+        case scheduleEnd = "schedule_end"
+        case expectedVersion = "expected_version"
+    }
 }
 
 struct CommandBody: Encodable {

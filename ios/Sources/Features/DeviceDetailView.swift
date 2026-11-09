@@ -12,6 +12,7 @@ struct DeviceDetailView: View {
     @State private var usage: [UsageDay] = []
     @State private var release: ReleaseView?
     @State private var editing = false
+    @State private var editingSchedule = false
     @State private var confirmUnbind = false
 
     private var device: Device? { detail?.device }
@@ -24,6 +25,7 @@ struct DeviceDetailView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     headerCard
+                    scheduleCard
                     capabilityCard
                     usageCard
                     releaseCard
@@ -33,6 +35,18 @@ struct DeviceDetailView: View {
                 .padding(16)
             }
             .refreshable { await reload() }
+            .sheet(isPresented: $editingSchedule) {
+                ScheduleEditor(initialEnabled: detail?.config?.scheduleOn ?? false,
+                               initialStart: scheduleWindow.start,
+                               initialEnd: scheduleWindow.end) { enabled, start, end in
+                    await app.updateSchedule(deviceID: deviceID,
+                                             enabled: enabled,
+                                             start: start,
+                                             end: end,
+                                             expectedVersion: detail?.config?.version ?? detail?.configVersion)
+                    await reload()
+                }
+            }
         }
         .navigationTitle(device?.name ?? "设备")
         .navigationBarTitleDisplayMode(.inline)
@@ -114,6 +128,62 @@ struct DeviceDetailView: View {
                 InfoRow(key: "绑定时间", value: Format.dateLabel(device?.createdAt))
                 if let note = health?.note, !note.isEmpty {
                     InfoRow(key: "备注", value: note)
+                }
+            }
+        }
+        .card()
+    }
+
+    private var scheduleWindow: (start: String, end: String) {
+        let fallback = (start: LockSchedule.defaultStart, end: LockSchedule.defaultEnd)
+        return detail?.config?.scheduleWindow ?? fallback
+    }
+
+    /// 答题解锁时段：家长只在这里读写三个字段，执行在电视端。
+    private var scheduleCard: some View {
+        let config = detail?.config
+        let enabled = config?.scheduleOn ?? false
+        let active = config?.scheduleActiveNow ?? false
+        let window = scheduleWindow
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("答题解锁时段")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                if config == nil {
+                    Tag(text: "未获取", tone: .muted)
+                } else if !enabled {
+                    Tag(text: "全天管控", tone: .info)
+                } else if active {
+                    Tag(text: "时段内", tone: .warning, filled: true)
+                } else {
+                    Tag(text: "静默中", tone: .muted)
+                }
+            }
+
+            if config == nil {
+                Text("还没拿到这台电视的配置，下拉刷新后再试。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondaryInk)
+            } else {
+                InfoRow(key: "时段",
+                        value: enabled ? LockSchedule.detailText(start: window.start, end: window.end)
+                                       : "未启用（全天要求答题）")
+                InfoRow(key: "此刻",
+                        value: !enabled ? "全天要求答题解锁"
+                                        : (active ? "正在要求答题解锁" : "静默，不锁屏也不拦应用"))
+                Text(enabled
+                     ? "时段外电视整机静默：不弹答题页、不拦应用、也不显示倒计时挂件；时间按北京时间计算，结束时刻不含在内。"
+                     : "打开后只有设定时段内才要求答题，其余时间电视像没装这个应用一样安静。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.secondaryInk)
+
+                Button {
+                    editingSchedule = true
+                } label: {
+                    Label("修改时段", systemImage: "clock.badge.checkmark")
+                        .font(.system(size: 13, weight: .medium))
                 }
             }
         }
@@ -367,6 +437,89 @@ enum CapabilityCatalog {
         .init(key: "device_admin", title: "设备管理员", hint: "部分电视（如小米）会屏蔽该能力，属系统限制。"),
         .init(key: "foreground_service", title: "前台服务", hint: "保证锁屏与心跳在后台持续运行。"),
     ]
+}
+
+/// 答题解锁时段设置面板：开关 + 起止时间，保存后由服务端下发给电视。
+struct ScheduleEditor: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let onSave: (Bool, String, String) async -> Void
+
+    @State private var enabled: Bool
+    @State private var startDate: Date
+    @State private var endDate: Date
+    @State private var saving = false
+
+    init(initialEnabled: Bool,
+         initialStart: String,
+         initialEnd: String,
+         onSave: @escaping (Bool, String, String) async -> Void) {
+        self.onSave = onSave
+        _enabled = State(initialValue: initialEnabled)
+        _startDate = State(initialValue: LockSchedule.date(from: initialStart))
+        _endDate = State(initialValue: LockSchedule.date(from: initialEnd))
+    }
+
+    private var startClock: String { LockSchedule.clock(from: startDate) }
+    private var endClock: String { LockSchedule.clock(from: endDate) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("启用答题解锁时段", isOn: $enabled)
+                } footer: {
+                    Text("关闭后恢复原来的行为：全天都要求答题才能看。")
+                }
+
+                Section {
+                    DatePicker("开始", selection: $startDate, displayedComponents: .hourAndMinute)
+                        .disabled(!enabled)
+                    DatePicker("结束", selection: $endDate, displayedComponents: .hourAndMinute)
+                        .disabled(!enabled)
+                } header: {
+                    Text("时段（北京时间）")
+                } footer: {
+                    Text(preview)
+                }
+
+                Section {
+                    InfoRow(key: "生效摘要",
+                            value: enabled ? LockSchedule.detailText(start: startClock, end: endClock)
+                                           : "全天要求答题")
+                }
+            }
+            .navigationTitle("答题解锁时段")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "保存中…" : "保存") {
+                        saving = true
+                        Task {
+                            await onSave(enabled, startClock, endClock)
+                            saving = false
+                            dismiss()
+                        }
+                    }
+                    .disabled(saving)
+                }
+            }
+            .interactiveDismissDisabled(saving)
+        }
+    }
+
+    private var preview: String {
+        if LockSchedule.isAllDay(start: startClock, end: endClock) {
+            return "起止时间相同＝全天要求答题；想限制在某个时段，请把结束时间改到开始之后。"
+        }
+        if LockSchedule.crossesMidnight(start: startClock, end: endClock) {
+            return "\(startClock) 到次日 \(endClock) 要求答题，其余时间静默。适合晚上限时。"
+        }
+        return "每天 \(startClock)–\(endClock) 要求答题，其余时间静默；\(endClock) 整点起不再锁屏。"
+    }
 }
 
 /// 改名 / 备注编辑面板。

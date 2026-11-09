@@ -96,6 +96,19 @@ function hasType(root, path, expected, label) {
       has(detail.data, path, '设备详情');
     }
     if (!('children' in detail.data)) bad('设备详情', '缺少 children（切换孩子要它）');
+
+    // 答题解锁时段：iOS 的 DeviceConfig 直接吃这三个字段
+    const cfg = detail.data.config || {};
+    hasType(cfg, 'schedule_enabled', 'boolean', '设备详情');
+    hasType(cfg, 'schedule_start', 'string', '设备详情');
+    hasType(cfg, 'schedule_end', 'string', '设备详情');
+    if (typeof cfg.schedule_start === 'string' && !/^\d{2}:\d{2}$/.test(cfg.schedule_start)) {
+      bad('时段字段', `schedule_start 不是 HH:MM：${cfg.schedule_start}`);
+    }
+    if (typeof cfg.schedule_end === 'string' && !/^\d{2}:\d{2}$/.test(cfg.schedule_end)) {
+      bad('时段字段', `schedule_end 不是 HH:MM：${cfg.schedule_end}`);
+    }
+    ok('时段字段齐全', `enabled=${cfg.schedule_enabled} ${cfg.schedule_start}-${cfg.schedule_end}`);
   }
 
   // 4. 管控能力
@@ -199,7 +212,54 @@ function hasType(root, path, expected, label) {
   if (patch.code === 0) ok('PATCH /v1/devices/:id', '备注幂等写回成功');
   else bad('PATCH /v1/devices/:id', patch.message);
 
-  // 12. 指令路由存在且校验生效（用非法 type，不真的操作电视）
+  // 12. 答题解锁时段：iOS 的保存就是 PUT config，只带三个时段字段 + expected_version。
+  //     这里用原值写回（幂等），既验证字段契约，也不改这台电视的真实规则。
+  const fresh = await call('GET', `/v1/devices/${deviceID}/config`, { token });
+  if (fresh.code !== 0) bad('GET /v1/devices/:id/config', fresh.message);
+  else {
+    const base = fresh.data;
+    const saved = await call('PUT', `/v1/devices/${deviceID}/config`, {
+      token,
+      body: {
+        schedule_enabled: base.schedule_enabled,
+        schedule_start: base.schedule_start,
+        schedule_end: base.schedule_end,
+        expected_version: base.version,
+      },
+    });
+    if (saved.code === 0) {
+      const got = saved.data;
+      const same = got.schedule_enabled === base.schedule_enabled
+        && got.schedule_start === base.schedule_start
+        && got.schedule_end === base.schedule_end;
+      if (same) {
+        ok('PUT /v1/devices/:id/config（时段原值写回）',
+          `${got.schedule_start}-${got.schedule_end} enabled=${got.schedule_enabled} v${base.version}->v${got.version}`);
+      } else {
+        bad('PUT /v1/devices/:id/config（时段原值写回）', `回读不一致：${JSON.stringify(got)}`);
+      }
+    } else {
+      bad('PUT /v1/devices/:id/config（时段原值写回）', `${saved.code} ${saved.message}`);
+    }
+
+    // 乐观锁：另一位家长刚改过配置时，iOS 会收到 40901 并提示刷新，不能静默覆盖。
+    const stale = await call('PUT', `/v1/devices/${deviceID}/config`, {
+      token,
+      body: { schedule_enabled: base.schedule_enabled, expected_version: base.version - 1 },
+    });
+    if (stale.code === 40901) ok('时段保存的乐观锁', '过期 expected_version 被拒绝（40901）');
+    else bad('时段保存的乐观锁', `期望 40901，实际 ${stale.code} ${stale.message}`);
+
+    // 格式校验：非法时间必须被拒，且校验在落库之前，不会污染现有配置。
+    const invalid = await call('PUT', `/v1/devices/${deviceID}/config`, {
+      token,
+      body: { schedule_start: '25:00' },
+    });
+    if (invalid.code === 40001) ok('时段格式校验', '25:00 被拒绝（40001）');
+    else bad('时段格式校验', `期望 40001，实际 ${invalid.code} ${invalid.message}`);
+  }
+
+  // 13. 指令路由存在且校验生效（用非法 type，不真的操作电视）
   const command = await call('POST', `/v1/devices/${deviceID}/commands`, {
     token,
     body: { type: '__contract_check__', payload: {}, client_request_id: 'contract-check' },

@@ -1,7 +1,7 @@
-# 答题解锁时段（家长可在小程序配置）
+# 答题解锁时段（家长可在小程序 / iOS 配置）
 
 日期：2026-11-09
-状态：已上线（服务端 v2026-11-09 / TV 0.3.4）
+状态：已上线（服务端 v2026-11-09 / TV 0.3.4 / iOS ParentApp）
 
 ## 一句话
 
@@ -18,21 +18,38 @@
 ## 配置链路
 
 ```
-小程序 规则页「答题解锁时段」
-  → PUT /v1/devices/:id/config { schedule_enabled, schedule_start, schedule_end }
+家长端（小程序规则页 / iOS 设备详情「答题解锁时段」）
+  → PUT /v1/devices/:id/config { schedule_enabled, schedule_start, schedule_end, expected_version? }
   → device_configs 三列（schedule_enabled / schedule_start / schedule_end）
   → 设备详情 & 配对下发 configView（含这三个字段，TV 靠心跳版本号感知变更）
   → TV DeviceLink.syncConfig() 落到 SharedPreferences
   → SessionController.tick() 每 500ms 判定一次，进出边界自动切换
 ```
 
-字段口径（服务端 `internal/store/schedule.go` 与 TV `core/LockSchedule.kt` 完全一致）：
+`expected_version` 是乐观锁：两位家长同时改配置时，版本落后的一方拿到 `40901`，
+各自客户端提示「刷新后重试」，不会静默覆盖。
+
+字段口径（服务端 `internal/store/schedule.go`、TV `core/LockSchedule.kt`、iOS `Sources/Core/Schedule.swift` 三处完全一致）：
 
 - 时间格式 `HH:MM`，24 小时制，按 `Asia/Shanghai` 计算；
 - 起止相同 = 全天生效（想 24 小时都要求答题时用，等价于关闭时段功能）；
 - 起 < 止 = 普通区间 `[start, end)`；
 - 起 > 止 = 跨零点，如 `22:00–06:00`；
 - **结束时刻不含在内**（20:00 整点即退出时段），避免整点设置多锁一分钟。
+
+## 家长端入口
+
+| 端 | 位置 | 交互 |
+|---|---|---|
+| 小程序 | 规则页「答题解锁时段」卡片 | 开关 + 起止时间选择，随「保存规则」一起提交 |
+| iOS（ParentApp） | 设备详情「答题解锁时段」卡片 | 卡片显示时段与「时段内 / 静默中」，点「修改时段」打开面板；首页设备卡也多一行状态提示 |
+
+iOS 端实现要点：
+
+- `Sources/Core/Schedule.swift`：`LockSchedule` 与电视端同一口径（`HH:MM`、Asia/Shanghai、左闭右开、跨零点、起止相同 = 全天）；
+- `DeviceConfig` 增加 `scheduleEnabled / scheduleStart / scheduleEnd`，都是可选字段——老服务端不下发时按「未启用」处理，不会解码失败；
+- `AppState.updateSchedule()` 只提交这三个字段 + `expected_version`；收到 `40901` 时提示「配置刚被其他家长改过，请下拉刷新后再保存」，不假装成功；
+- 面板用 `DatePicker(.hourAndMinute)`，选完即时预览「每天 17:00–20:00 / 跨零点 / 全天」三种文案。
 
 ## TV 端行为
 
@@ -61,8 +78,10 @@
 5. 时段内 `force-stop` 主应用再拉起：仍出题，没有停在配对页/静默；
 6. 改回 17:00–20:00：答题页自动消失，回到影视画面；时段外开关机也不再闪锁屏。
 
+iOS 侧在 Windows 上无法编译，用字段级契约自检代替（`node ios/tools/check-contract.js`）：
+19 项全绿，其中「时段字段齐全 / 时段原值写回 / 乐观锁 40901 / 25:00 被拒 40001」四项覆盖本次改动。
+
 ## 后续可做
 
 - 星期几维度（当前每天生效）；
-- 小程序/iOS 端「今天是否在时段内」的提示；
 - 时段结束前 5 分钟在挂件上加倒计时提醒。

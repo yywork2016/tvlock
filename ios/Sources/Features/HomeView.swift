@@ -156,6 +156,19 @@ struct DeviceCard: View {
                 stat(title: "最后心跳", value: Format.relative(item.device.lastSeenAt))
             }
 
+            // 答题时段：家长一眼能看出这台电视现在是「要求答题」还是「静默」。
+            if let config = item.config, config.scheduleOn {
+                let window = config.scheduleWindow
+                let text = LockSchedule.detailText(start: window.start, end: window.end)
+                HStack(spacing: 5) {
+                    Image(systemName: config.scheduleActiveNow ? "lock.shield" : "moon.zzz")
+                        .font(.system(size: 11))
+                    Text(config.scheduleActiveNow ? "\(text) 答题解锁生效中" : "现在静默 · 答题时段 \(text)")
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(config.scheduleActiveNow ? Palette.warning : Palette.secondaryInk)
+            }
+
             HStack(spacing: 8) {
                 Menu {
                     ForEach([10, 20, 30], id: \.self) { minutes in
