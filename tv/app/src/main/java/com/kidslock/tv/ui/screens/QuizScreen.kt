@@ -1,9 +1,6 @@
 package com.kidslock.tv.ui.screens
 
 import android.content.pm.PackageManager
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,13 +44,14 @@ fun QuizScreen(
     onPick: (Int) -> Unit,
     onDismissWrong: () -> Unit
 ) {
-    // 在 QuizScreen 内部读取选中状态：读取点就在本组合范围内，
-    // 索引变化时一定能触发本页重组（外部读到的值再传参可能被跳过）。
-    val selected = selectedState.value
+    // 选中下标只在 OptionCard 内部读取（见下），这里不再整页读取：
+    // 之前在本函数顶部读 selectedState.value，任意一次方向键都会让整个答题页重组
+    // —— 包括 32sp 的题干文本、页头、页脚都要重新走一遍组合与布局，
+    // 在这台电视上单帧成本直接顶到 50~80ms，遥控器跟着「慢半拍」。
+    val question = ui.question
     // 平板/手机没有方向键，操作提示按设备能力切换。
     val touchDevice = LocalContext.current.packageManager
         .hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-    val question = ui.question
     // 答题反馈期间隐藏选中框，避免遮罩下误触；冷却期仍保留选中，仅仅忽略提交。
     val inputLocked = ui.feedback != FeedbackKind.NONE
     val optionCount = question?.options?.size ?: 0
@@ -117,7 +115,9 @@ fun QuizScreen(
                                     if (optionIndex < optionCount) {
                                         OptionCard(
                                             text = "${'A' + optionIndex}. ${question.options[optionIndex]}",
-                                            selected = !inputLocked && selected == optionIndex,
+                                            selectedState = selectedState,
+                                            index = optionIndex,
+                                            enabled = !inputLocked,
                                             onTap = { if (!inputLocked) onPick(optionIndex) },
                                             modifier = Modifier
                                                 .weight(1f)
@@ -163,33 +163,28 @@ fun QuizScreen(
     }
 }
 
-/** 选项卡片：选中状态完全由外部索引决定，不参与 Compose 焦点竞争。 */
+/** 选项卡片：选中状态由外部索引决定，不参与 Compose 焦点竞争。 */
 @Composable
 private fun OptionCard(
     text: String,
-    selected: Boolean,
+    selectedState: State<Int>,
+    index: Int,
+    enabled: Boolean,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // 选中下标在「组合」阶段读取（只在卡片自己的范围里读）。
+    // 试过把它挪到 drawBehind 里（只重跑绘制、不重组），帧时间确实降到 22ms，
+    // 但这台电视上那种帧只画进了 RenderNode，屏幕不刷新——实测状态已到 D、
+    // 截图还是 A。所以必须走重组路径，让 Compose 自己标脏视图。
+    val selected = enabled && selectedState.value == index
     val shape = RoundedCornerShape(16.dp)
-    // 选中态用短促的动画过渡。
-    // 除了视觉更顺，这台电视的合成器在「纯静态重绘」时偶尔不真正上屏
-    // （状态已更新但画面还是旧的），有动画时 Compose 会连续出帧，刷新是确定的。
-    val fill by animateColorAsState(
-        targetValue = if (selected) KidsLockColors.surfaceAlt else KidsLockColors.surface,
-        animationSpec = tween(durationMillis = 120),
-        label = "optionFill"
-    )
-    val ringColor by animateColorAsState(
-        targetValue = if (selected) KidsLockColors.focus else KidsLockColors.line,
-        animationSpec = tween(durationMillis = 120),
-        label = "optionRingColor"
-    )
-    val ringWidth by animateDpAsState(
-        targetValue = if (selected) 3.dp else 1.dp,
-        animationSpec = tween(durationMillis = 120),
-        label = "optionRingWidth"
-    )
+    // 选中态直接切值，不做补间动画。
+    // 原来三处 animate*AsState（120ms）会让一次按键连出 4 帧，每帧在这台
+    // 电视上 45~80ms，一次按键要 200ms 以上画面才落定，遥控器手感就是"慢半拍"。
+    val fill = if (selected) KidsLockColors.surfaceAlt else KidsLockColors.surface
+    val ringColor = if (selected) KidsLockColors.focus else KidsLockColors.line
+    val ringWidth = if (selected) 3.dp else 1.dp
 
     Box(
         modifier = modifier

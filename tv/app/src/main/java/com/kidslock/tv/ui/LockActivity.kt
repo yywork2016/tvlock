@@ -14,7 +14,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -42,6 +44,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.kidslock.tv.BuildConfig
 import com.kidslock.tv.core.AppGraph
 import com.kidslock.tv.core.AuditLog
 import com.kidslock.tv.core.Children
@@ -99,6 +102,9 @@ class LockActivity : ComponentActivity() {
             quizSelectedState.intValue = value
         }
 
+    /** 上一次方向键被接受的时刻，用于给长按连发限速。 */
+    private var lastQuizKeyAt = 0L
+
     private val menuHandler = Handler(Looper.getMainLooper())
     private val menuLongPress = Runnable { openParentGate(null) }
 
@@ -135,6 +141,24 @@ class LockActivity : ComponentActivity() {
         if (!child.hasFocus()) {
             child.requestFocus()
         }
+    }
+
+    /**
+     * 方向键改了选中下标后，显式标脏一次。
+     *
+     * 为什么不能只靠 Compose 自己的 invalidate：这台小米电视上实测出现过
+     * 「重组已经跑完、屏幕还停在上一帧」（状态到了 D，截图仍是 A），
+     * 属于合成链路把这一帧吞掉，补一次标脏成本几乎为零：同一 vsync 内的
+     * 重复 invalidate 会被 ViewRootImpl 合并，不会多画一帧。
+     *
+     * 两个坑都踩过，别改回去：
+     *  - 只标 ComposeView 时完全不安排 traversal（dumpsys gfxinfo 里
+     *    Total frames rendered 为 0，画面纹丝不动）；标 decorView 才出帧。
+     *  - 用 postDelayed 隔 50ms 补第二帧看着更保险，实际等于把画面推迟 50ms
+     *    才更新——正好是我们要修的「慢半拍」，删掉。
+     */
+    private fun forceRedraw() {
+        window.decorView.invalidate()
     }
 
     override fun onResume() {
@@ -234,9 +258,37 @@ class LockActivity : ComponentActivity() {
             else -> false
         }
         if (!isDpad) return false
-        // 只响应对按下抬起中的抬起事件，避免长按连续触发。
-        if (event.action != KeyEvent.ACTION_UP) return true
+        if (DEBUG_KEYS) {
+            Log.d(
+                "KidsLockKey",
+                "code=${event.keyCode} action=${event.action} repeat=${event.repeatCount} " +
+                    "lag=${SystemClock.uptimeMillis() - event.eventTime}ms sel=$quizSelected"
+            )
+        }
 
+        // 在「按下」时就响应，不再等抬起。之前只在 ACTION_UP 移动，有两个实际后果：
+        //  1) 按住方向键不放时系统只连续发 ACTION_DOWN（repeatCount 递增），抬起前
+        //     画面完全不动，手感就是「按了不灵敏」；
+        //  2) 只要抬起事件丢一次（窗口切换、系统面板、遥控器抖动），这次按键就白按，
+        //     表现为「有时干脆不刷新」。
+        // 长按连发按 REPEAT_STEP_MILLIS 限速，避免一次按压冲出去好几格。
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                val now = SystemClock.uptimeMillis()
+                if (event.repeatCount == 0) {
+                    lastQuizKeyAt = now
+                } else if (now - lastQuizKeyAt < REPEAT_STEP_MILLIS) {
+                    return true
+                } else {
+                    lastQuizKeyAt = now
+                }
+            }
+            // 抬起不再做任何事，但要吞掉，避免 Compose 拿去做焦点移动。
+            KeyEvent.ACTION_UP -> return true
+            else -> return true
+        }
+
+        val before = quizSelected
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> if (quizSelected % 2 == 1) quizSelected -= 1
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (quizSelected % 2 == 0 && quizSelected + 1 < optionCount) {
@@ -246,9 +298,9 @@ class LockActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_DOWN -> if (quizSelected + 2 < optionCount) quizSelected += 2
             else -> AppGraph.session.answer(quizSelected)
         }
-        // 个别电视在「只换了内容」时不会主动出帧，画面会停在上一帧（状态已变但看不到）。
-        // 这里显式请求一次整窗重绘，保证选中框跟着按键走。
-        window.decorView.invalidate()
+        // 选中真的变了才补一次标脏。Compose 自己也会 invalidate，
+        // 但实测这台电视偶发「只改状态不出帧」，补一刀成本很低（同一帧内合并）。
+        if (quizSelected != before) forceRedraw()
         return true
     }
 
@@ -644,5 +696,12 @@ class LockActivity : ComponentActivity() {
     private companion object {
         const val MENU_LONG_PRESS_MILLIS = 5000L
         const val NOTIFICATION_PERMISSION_REQUEST = 100
+        /** 长按方向键时，两格之间的最小间隔。 */
+        const val REPEAT_STEP_MILLIS = 90L
+        /**
+         * 按键日志开关，跟着构建类型走：debug 包实时打印，发布包静默，
+         * 不用每次发版前手动改回来。
+         */
+        val DEBUG_KEYS = BuildConfig.DEBUG
     }
 }

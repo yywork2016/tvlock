@@ -460,6 +460,7 @@ class LockOverlayService : Service() {
         val now = System.currentTimeMillis()
         // 只看最近 4 秒会漏掉「孩子停在别的 App 里一直不动」的情况，
         // 所以取 60 秒窗口里最后一个进入前台的包名，它才是当前前台。
+        val startedAt = SystemClock.uptimeMillis()
         val events = manager.queryEvents(now - FOREGROUND_WINDOW_MILLIS, now)
         val event = UsageEvents.Event()
         var foregroundPackage: String? = null
@@ -469,6 +470,11 @@ class LockOverlayService : Service() {
             val resumed = type == UsageEvents.Event.MOVE_TO_FOREGROUND ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && type == UsageEvents.Event.ACTIVITY_RESUMED)
             if (resumed) foregroundPackage = event.packageName
+        }
+        val cost = SystemClock.uptimeMillis() - startedAt
+        if (cost > 8) {
+            // 这次查询是在主线程上做的，超过 8ms 就会顶掉一帧（遥控器手感上就是一次卡顿）。
+            AuditLog.record("usage_poll_slow ${cost}ms")
         }
         if (foregroundPackage != null && foregroundPackage != packageName) {
             requestReassert("foreground_$foregroundPackage")
