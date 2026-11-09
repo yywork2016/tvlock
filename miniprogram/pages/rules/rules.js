@@ -24,6 +24,9 @@ Page({
     masteryChips: [],
     penaltyChips: [],
     switches: [],
+    scheduleEnabled: false,
+    scheduleStart: '17:00',
+    scheduleEnd: '20:00',
   },
 
   onLoad(options) {
@@ -59,6 +62,9 @@ Page({
           { key: 'cooldown', label: '连错 3 次「再想想」冷静期', checked: !!config.cooldown },
           { key: 'wrong_reduction', label: '乱按保护：累计错误折减时长', checked: !!config.wrong_reduction },
         ],
+        scheduleEnabled: !!config.schedule_enabled,
+        scheduleStart: config.schedule_start || '17:00',
+        scheduleEnd: config.schedule_end || '20:00',
       });
     } catch (error) {
       this.setData({ loading: false, error: error.message || '加载失败' });
@@ -90,6 +96,18 @@ Page({
     this.setData({ switches });
   },
 
+  onScheduleToggle(event) {
+    this.setData({ scheduleEnabled: event.detail.value });
+  },
+
+  onScheduleStart(event) {
+    this.setData({ scheduleStart: event.detail.value });
+  },
+
+  onScheduleEnd(event) {
+    this.setData({ scheduleEnd: event.detail.value });
+  },
+
   selected(list) {
     const hit = list.find(item => item.on);
     return hit ? hit.value : list.length ? list[0].value : 0;
@@ -114,6 +132,9 @@ Page({
         minutes_per_wrong: this.selected(this.data.penaltyChips),
         min_minutes: 2,
       },
+      schedule_enabled: this.data.scheduleEnabled,
+      schedule_start: this.data.scheduleStart,
+      schedule_end: this.data.scheduleEnd,
     };
     // 乐观锁：带上打开页面时读到的版本，避免两位家长同时修改时静默覆盖。
     const expectedVersion = this.data.config && this.data.config.version;

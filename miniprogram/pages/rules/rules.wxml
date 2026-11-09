@@ -11,6 +11,31 @@
 
   <block wx:else>
     <view class="card">
+      <view class="title gap-8">答题解锁时段</view>
+      <view class="sub gap-16">只在设定时段内要求答题解锁；其余时间电视静默关闭——不锁屏、不拦应用、不显示倒计时。</view>
+      <view class="switch-row">
+        <text class="text grow">启用时段（关闭＝全天都要求答题）</text>
+        <switch checked="{{scheduleEnabled}}" color="#3b6bff" bindchange="onScheduleToggle" />
+      </view>
+      <block wx:if="{{scheduleEnabled}}">
+        <view class="divider"></view>
+        <view class="switch-row">
+          <text class="text grow">开始时间</text>
+          <picker mode="time" value="{{scheduleStart}}" bindchange="onScheduleStart">
+            <view class="chip chip--on">{{scheduleStart}}</view>
+          </picker>
+        </view>
+        <view class="switch-row">
+          <text class="text grow">结束时间</text>
+          <picker mode="time" value="{{scheduleEnd}}" bindchange="onScheduleEnd">
+            <view class="chip chip--on">{{scheduleEnd}}</view>
+          </picker>
+        </view>
+        <view class="hint" style="margin-top:12rpx">结束时刻不含在内；开始晚于结束表示跨零点（如 22:00-06:00）。</view>
+      </block>
+    </view>
+
+    <view class="card">
       <view class="title gap-8">单次解锁时长</view>
       <view class="sub gap-16">答对后获得一段明确时长的观看权，默认 10 分钟</view>
       <view>

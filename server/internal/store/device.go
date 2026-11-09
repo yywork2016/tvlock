@@ -243,27 +243,30 @@ func (s *Store) Config(deviceID string) (*Config, error) {
 		cfg                                   Config
 		subjects, offline, penalty, studyPlan string
 		showExp, wrongRev, cooldown, wrongRed int
+		schedEnabled                          int
 		pinned                                sql.NullString
 	)
 	err := s.DB.QueryRow(`SELECT unlock_minutes, daily_limit_minutes, subjects_json, show_timer, difficulty, show_explanation,
 		wrong_review, cooldown, required_correct, wrong_reduction, mastery_threshold, offline_rules_json,
 		penalty_json, pinned_question_id, question_group_id, group_size, pass_ratio, study_plan_json,
-		version, updated_at FROM device_configs WHERE device_id = ?`, deviceID).
+		version, updated_at, schedule_enabled, schedule_start, schedule_end FROM device_configs WHERE device_id = ?`, deviceID).
 		Scan(&cfg.UnlockMinutes, &cfg.DailyLimitMinutes, &subjects, &cfg.ShowTimer, &cfg.Difficulty, &showExp, &wrongRev, &cooldown,
 			&cfg.RequiredCorrect, &wrongRed, &cfg.MasteryThreshold, &offline, &penalty, &pinned,
 			&cfg.QuestionGroupID, &cfg.GroupSize, &cfg.PassRatio, &studyPlan,
-			&cfg.Version, &cfg.UpdatedAt)
+			&cfg.Version, &cfg.UpdatedAt, &schedEnabled, &cfg.ScheduleStart, &cfg.ScheduleEnd)
 	if err == sql.ErrNoRows {
 		cfg = DefaultConfig()
 		cfg.UpdatedAt = TS(Now())
 		if _, err := s.DB.Exec(`INSERT INTO device_configs (device_id, unlock_minutes, daily_limit_minutes, subjects_json,
 			show_timer, show_explanation, wrong_review, cooldown, required_correct, wrong_reduction, mastery_threshold,
-			offline_rules_json, penalty_json, question_group_id, group_size, pass_ratio, version, updated_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			offline_rules_json, penalty_json, question_group_id, group_size, pass_ratio, version, updated_at,
+			schedule_enabled, schedule_start, schedule_end)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			deviceID, cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer,
 			boolInt(cfg.ShowExplanation), boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect,
 			boolInt(cfg.WrongReduction), cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty),
-			cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, cfg.Version, cfg.UpdatedAt); err != nil {
+			cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, cfg.Version, cfg.UpdatedAt,
+			boolInt(cfg.ScheduleEnabled), cfg.ScheduleStart, cfg.ScheduleEnd); err != nil {
 			return nil, err
 		}
 		return &cfg, nil
@@ -286,6 +289,8 @@ func (s *Store) Config(deviceID string) (*Config, error) {
 	cfg.WrongReview = wrongRev == 1
 	cfg.Cooldown = cooldown == 1
 	cfg.WrongReduction = wrongRed == 1
+	cfg.ScheduleEnabled = schedEnabled == 1
+	cfg.ScheduleStart, cfg.ScheduleEnd = NormalizeSchedule(cfg.ScheduleStart, cfg.ScheduleEnd)
 	if pinned.Valid {
 		cfg.PinnedQuestionID = pinned.String
 	}
@@ -319,11 +324,14 @@ func (s *Store) SaveConfig(deviceID string, cfg *Config) error {
 		show_timer = ?, difficulty = ?, show_explanation = ?, wrong_review = ?, cooldown = ?, required_correct = ?,
 		wrong_reduction = ?, mastery_threshold = ?, offline_rules_json = ?, penalty_json = ?, pinned_question_id = ?,
 		question_group_id = ?, group_size = ?, pass_ratio = ?, study_plan_json = ?,
+		schedule_enabled = ?, schedule_start = ?, schedule_end = ?,
 		version = ?, updated_at = ? WHERE device_id = ? AND version = ?`,
 		cfg.UnlockMinutes, cfg.DailyLimitMinutes, mustJSON(cfg.Subjects), cfg.ShowTimer, cfg.Difficulty, boolInt(cfg.ShowExplanation),
 		boolInt(cfg.WrongReview), boolInt(cfg.Cooldown), cfg.RequiredCorrect, boolInt(cfg.WrongReduction),
 		cfg.MasteryThreshold, mustJSON(cfg.OfflineRules), mustJSON(cfg.Penalty), pinned,
-		cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, mustJSON(cfg.StudyPlan), cfg.Version, cfg.UpdatedAt, deviceID, expected)
+		cfg.QuestionGroupID, cfg.GroupSize, cfg.PassRatio, mustJSON(cfg.StudyPlan),
+		boolInt(cfg.ScheduleEnabled), cfg.ScheduleStart, cfg.ScheduleEnd,
+		cfg.Version, cfg.UpdatedAt, deviceID, expected)
 	if err != nil {
 		return err
 	}

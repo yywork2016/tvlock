@@ -94,6 +94,11 @@ const DEFAULT_CONFIG = {
   offline_rules: { duration_scale: 0.5, max_rounds_per_day: 3 },
   penalty: { enabled: true, minutes_per_wrong: 2, min_minutes: 2 },
   difficulty: 'normal',
+  // 答题解锁时段：只在 start~end 之间要求答题解锁，其余时间电视静默不设防。
+  // 默认关闭（＝全天要求答题），家长打开后默认 17:00-20:00。
+  schedule_enabled: false,
+  schedule_start: '17:00',
+  schedule_end: '20:00',
   // 题组模式：空串表示按年级/科目自由抽题；非空表示只从指定题组出题。
   question_group_id: '',
   group_size: 5,

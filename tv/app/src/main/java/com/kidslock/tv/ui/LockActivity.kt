@@ -147,7 +147,10 @@ class LockActivity : ComponentActivity() {
         if (guideActive) resumeGuide()
         pairingCode = AppGraph.config.currentPairingCode()
         window.decorView.post { requestComposeFocus() }
-        applyWatchMode(AppGraph.session.ui.value.phase == LockPhase.UNLOCKED)
+        applyWatchMode(
+            AppGraph.session.ui.value.phase == LockPhase.UNLOCKED ||
+                AppGraph.session.ui.value.phase == LockPhase.QUIET
+        )
     }
 
     /**
@@ -163,14 +166,14 @@ class LockActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         AppGraph.lockActivityVisible = false
-        if (AppGraph.session.ui.value.phase != LockPhase.UNLOCKED) {
+        if (AppGraph.session.ui.value.phase.enforcesLock) {
             AppGraph.requestReassert("activity_pause", 1500L)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (AppGraph.session.ui.value.phase != LockPhase.UNLOCKED) {
+        if (AppGraph.session.ui.value.phase.enforcesLock) {
             AppGraph.requestReassert("home_key", 1200L)
         }
     }
@@ -272,7 +275,10 @@ class LockActivity : ComponentActivity() {
             // 改为把窗口变成透明 + 不抢焦点 + 不拦按键，下层视频应用照常
             // 收遥控器事件；倒计时归零后 LockOverlayService 会把本页拉回
             // 前台并恢复窗口属性，原地继续出题。
-            applyWatchMode(ui.phase == LockPhase.UNLOCKED)
+            //
+            // 静默期（不在答题时段）同理退到后台，只是不显示倒计时挂件：
+            // 家长要求的「其他时间静默关闭」不能变成「一开电视就黑屏」。
+            applyWatchMode(ui.phase == LockPhase.UNLOCKED || ui.phase == LockPhase.QUIET)
         }
 
         // 冷却倒计时：每次变更后延迟 1 秒自减，归零即自动停止。
@@ -350,6 +356,9 @@ class LockActivity : ComponentActivity() {
                 )
 
                 LockPhase.UNLOCKED -> Unit
+
+                // 静默期什么都不画：窗口已经退到后台，这里渲染任何东西都可能闪一下。
+                LockPhase.QUIET -> Unit
             }
 
             // 平板/手机没有 MENU 键，家长入口改成「右上角长按 2.5 秒」。
@@ -533,7 +542,7 @@ class LockActivity : ComponentActivity() {
         if (!deviceOwnerActive) return
         val manager = getSystemService(ActivityManager::class.java) ?: return
         val pinned = manager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
-        val shouldPin = phase != LockPhase.UNLOCKED
+        val shouldPin = phase.enforcesLock
         if (shouldPin == pinned) return
         runCatching {
             if (shouldPin) startLockTask() else stopLockTask()

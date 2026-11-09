@@ -170,10 +170,16 @@ type Config struct {
 	GroupSize       int     `json:"group_size"`
 	PassRatio       float64 `json:"pass_ratio"`
 	// 学习计划配置；老库没有该列时 Config() 会填默认值。
-	StudyPlan        StudyPlan `json:"study_plan"`
-	Version          int       `json:"version"`
-	UpdatedAt        string    `json:"updated_at"`
-	PinnedQuestionID string    `json:"-"`
+	StudyPlan StudyPlan `json:"study_plan"`
+	// 答题解锁时段：只有落在 [ScheduleStart, ScheduleEnd) 之内，电视才要求答题解锁；
+	// 其余时间静默关闭（不锁屏、不拦应用、不显示倒计时）。格式 "HH:MM"，每天生效。
+	// 起止相同视为「全天」，start > end 表示跨零点（如 22:00-06:00）。
+	ScheduleEnabled  bool   `json:"schedule_enabled"`
+	ScheduleStart    string `json:"schedule_start"`
+	ScheduleEnd      string `json:"schedule_end"`
+	Version          int    `json:"version"`
+	UpdatedAt        string `json:"updated_at"`
+	PinnedQuestionID string `json:"-"`
 }
 
 func DefaultConfig() Config {
@@ -195,6 +201,9 @@ func DefaultConfig() Config {
 		GroupSize:         5,
 		PassRatio:         0.6,
 		StudyPlan:         DefaultStudyPlan(),
+		ScheduleEnabled:   false,
+		ScheduleStart:     "17:00",
+		ScheduleEnd:       "20:00",
 		Version:           1,
 	}
 }

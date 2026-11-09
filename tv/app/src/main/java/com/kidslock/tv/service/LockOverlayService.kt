@@ -218,13 +218,14 @@ class LockOverlayService : Service() {
 
     /** 供 Activity 在 HOME/息屏/失焦时请求尽快重新覆盖。 */
     fun requestReassert(reason: String, delayMillis: Long = 0L) {
-        if (AppGraph.session.ui.value.phase != LockPhase.UNLOCKED) recordCoverageLatency()
+        if (AppGraph.session.ui.value.phase.enforcesLock) recordCoverageLatency()
         mainHandler.postDelayed({
             // 熄屏（待机）期间绝不拉起锁屏页：待机时本应用会主动退出以保持
             // stopped=false，这里再把 Activity 拉起来只会被系统 force-stop。
             if (!screenOn) return@postDelayed
             if (AppGraph.isReassertSuppressed()) return@postDelayed
-            if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return@postDelayed
+            // 静默期（不在答题时段）一律不覆盖：拉起锁屏页等于把功能又打开了。
+            if (!AppGraph.session.ui.value.phase.enforcesLock) return@postDelayed
             pendingAttemptAt = SystemClock.elapsedRealtime()
             launchLockActivity()
         }, delayMillis)
@@ -243,15 +244,27 @@ class LockOverlayService : Service() {
             return
         }
         val ui = AppGraph.session.ui.value
-        if (ui.phase == LockPhase.UNLOCKED) {
-            removeBlocker()
-            updateChip(ui.remainingSeconds)
-            pendingAttemptAt = 0L
-            coverageStartAt = 0L
-        } else {
-            removeChip()
-            if (AppGraph.lockActivityVisible) finishCoverageLatency()
-            ensureLockSurface()
+        when {
+            // 静默期：既没有挂件也没有遮罩，更不能把锁屏页拉起来。
+            ui.phase == LockPhase.QUIET -> {
+                removeChip()
+                removeBlocker()
+                pendingAttemptAt = 0L
+                coverageStartAt = 0L
+            }
+
+            ui.phase == LockPhase.UNLOCKED -> {
+                removeBlocker()
+                updateChip(ui.remainingSeconds)
+                pendingAttemptAt = 0L
+                coverageStartAt = 0L
+            }
+
+            else -> {
+                removeChip()
+                if (AppGraph.lockActivityVisible) finishCoverageLatency()
+                ensureLockSurface()
+            }
         }
     }
 
@@ -441,7 +454,7 @@ class LockOverlayService : Service() {
         val every = if (LockAccessibilityService.connected) USAGE_POLL_EVERY_TICKS * 2 else USAGE_POLL_EVERY_TICKS
         if (usagePollCounter % every != 0) return
         if (!hasUsageAccess()) return
-        if (AppGraph.session.ui.value.phase == LockPhase.UNLOCKED) return
+        if (!AppGraph.session.ui.value.phase.enforcesLock) return
 
         val manager = getSystemService(UsageStatsManager::class.java) ?: return
         val now = System.currentTimeMillis()

@@ -113,6 +113,9 @@ func (s *Store) ensureColumns() error {
 		{"devices", "note", `ALTER TABLE devices ADD COLUMN note TEXT NOT NULL DEFAULT ''`},
 		{"devices", "health_json", `ALTER TABLE devices ADD COLUMN health_json TEXT NOT NULL DEFAULT ''`},
 		{"devices", "health_at", `ALTER TABLE devices ADD COLUMN health_at TEXT NOT NULL DEFAULT ''`},
+		{"device_configs", "schedule_enabled", `ALTER TABLE device_configs ADD COLUMN schedule_enabled INTEGER NOT NULL DEFAULT 0`},
+		{"device_configs", "schedule_start", `ALTER TABLE device_configs ADD COLUMN schedule_start TEXT NOT NULL DEFAULT '17:00'`},
+		{"device_configs", "schedule_end", `ALTER TABLE device_configs ADD COLUMN schedule_end TEXT NOT NULL DEFAULT '20:00'`},
 	}
 	for _, add := range additions {
 		rows, err := s.DB.Query(`PRAGMA table_info(` + add.table + `)`)

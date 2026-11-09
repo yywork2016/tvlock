@@ -187,6 +187,9 @@ type configPatch struct {
 	GroupSize         *int                `json:"group_size"`
 	PassRatio         *float64            `json:"pass_ratio"`
 	StudyPlan         *store.StudyPlan    `json:"study_plan"`
+	ScheduleEnabled   *bool               `json:"schedule_enabled"`
+	ScheduleStart     *string             `json:"schedule_start"`
+	ScheduleEnd       *string             `json:"schedule_end"`
 }
 
 // allowedSubjects 是全链路唯一的科目白名单，改动时必须同步：
@@ -365,6 +368,24 @@ func (h *Handler) putDeviceConfig(c *gin.Context) {
 		plan.Normalize()
 		cfg.StudyPlan = plan
 	}
+	if patch.ScheduleEnabled != nil {
+		cfg.ScheduleEnabled = *patch.ScheduleEnabled
+	}
+	if patch.ScheduleStart != nil {
+		if _, ok := store.ParseClock(*patch.ScheduleStart); !ok {
+			fail(c, badRequest("schedule_start must be HH:MM"))
+			return
+		}
+		cfg.ScheduleStart = strings.TrimSpace(*patch.ScheduleStart)
+	}
+	if patch.ScheduleEnd != nil {
+		if _, ok := store.ParseClock(*patch.ScheduleEnd); !ok {
+			fail(c, badRequest("schedule_end must be HH:MM"))
+			return
+		}
+		cfg.ScheduleEnd = strings.TrimSpace(*patch.ScheduleEnd)
+	}
+	cfg.ScheduleStart, cfg.ScheduleEnd = store.NormalizeSchedule(cfg.ScheduleStart, cfg.ScheduleEnd)
 
 	if err := h.st.SaveConfig(device.ID, cfg); err != nil {
 		if errors.Is(err, store.ErrConfigConflict) {

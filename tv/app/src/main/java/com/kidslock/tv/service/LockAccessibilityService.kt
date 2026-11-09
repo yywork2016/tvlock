@@ -8,7 +8,6 @@ import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.kidslock.tv.core.AppGraph
-import com.kidslock.tv.core.LockPhase
 
 /**
  * 增强层：锁定期间抢回前台（方案 §TV-09 第 ② 项、§TV-13）。
@@ -96,9 +95,9 @@ class LockAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** 只有「未解锁」才拦截；家长临时解锁/暂停后不应继续挡键。 */
+    /** 只有「需要拦着孩子」的相位才拦截；静默期与观看期都不该挡键。 */
     private fun isLocked(): Boolean {
         if (!AppGraph.isReady()) return false
-        return AppGraph.session.ui.value.phase != LockPhase.UNLOCKED
+        return AppGraph.session.ui.value.phase.enforcesLock
     }
 }

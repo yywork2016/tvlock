@@ -178,6 +178,41 @@ class ConfigStore(context: Context) {
             prefs.edit().putLong(KEY_LAST_SEEN, value).apply()
         }
 
+    // ---------------- 答题解锁时段 ----------------
+
+    /** 是否只在设定时段内要求答题解锁；关闭时保持原来的全天生效。 */
+    var scheduleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCHEDULE_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SCHEDULE_ENABLED, value).apply()
+        }
+
+    /** 时段开始，格式 "HH:MM"。默认 17:00。 */
+    var scheduleStart: String
+        get() = prefs.getString(KEY_SCHEDULE_START, null)
+            ?.takeIf { LockSchedule.parseClock(it) != null }
+            ?: LockSchedule.DEFAULT_START
+        set(value) {
+            val safe = if (LockSchedule.parseClock(value) != null) value else LockSchedule.DEFAULT_START
+            prefs.edit().putString(KEY_SCHEDULE_START, safe).apply()
+        }
+
+    /** 时段结束，格式 "HH:MM"。默认 20:00。 */
+    var scheduleEnd: String
+        get() = prefs.getString(KEY_SCHEDULE_END, null)
+            ?.takeIf { LockSchedule.parseClock(it) != null }
+            ?: LockSchedule.DEFAULT_END
+        set(value) {
+            val safe = if (LockSchedule.parseClock(value) != null) value else LockSchedule.DEFAULT_END
+            prefs.edit().putString(KEY_SCHEDULE_END, safe).apply()
+        }
+
+    fun lockSchedule(): LockSchedule = LockSchedule(
+        enabled = scheduleEnabled,
+        start = scheduleStart,
+        end = scheduleEnd
+    )
+
     /**
      * 同步落盘「锁定 / 剩余时长」这三项关键状态。
      *
@@ -458,6 +493,9 @@ class ConfigStore(context: Context) {
         const val KEY_LOCKED = "locked"
         const val KEY_REMAINING_SECONDS = "remaining_seconds"
         const val KEY_LAST_SEEN = "last_seen_wall"
+        const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
+        const val KEY_SCHEDULE_START = "schedule_start"
+        const val KEY_SCHEDULE_END = "schedule_end"
         const val KEY_USAGE_PREFIX = "usage:"
         const val KEY_OFFLINE_ROUND_PREFIX = "offline_rounds:"
         const val KEY_SEEN = "seen_questions"

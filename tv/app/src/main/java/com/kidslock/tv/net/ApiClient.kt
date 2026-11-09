@@ -57,6 +57,10 @@ data class DeviceConfig(
     val plan: String,
     val version: Int,
     val updatedAt: String,
+    /** 答题解锁时段：只有落在这个区间内电视才要求答题解锁，其余时间静默关闭。 */
+    val scheduleEnabled: Boolean,
+    val scheduleStart: String,
+    val scheduleEnd: String,
     /** 家长端维护的真实孩子档案；绑定后以它为准，取题与上报都要带 child_id。 */
     val children: List<RemoteChild>,
     val defaultChildId: String,
@@ -267,6 +271,9 @@ class ApiClient(private val config: ConfigStore) {
             plan = entitlements.optString("plan", "free"),
             version = data.optInt("version"),
             updatedAt = data.optString("updated_at"),
+            scheduleEnabled = data.optBoolean("schedule_enabled", false),
+            scheduleStart = data.optString("schedule_start", com.kidslock.tv.core.LockSchedule.DEFAULT_START),
+            scheduleEnd = data.optString("schedule_end", com.kidslock.tv.core.LockSchedule.DEFAULT_END),
             children = children,
             defaultChildId = data.optString("default_child_id"),
             pinVerifier = data.optString("pin_verifier")

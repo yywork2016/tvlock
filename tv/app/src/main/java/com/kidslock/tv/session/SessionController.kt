@@ -112,6 +112,12 @@ class SessionController(
             publish()
             return
         }
+        // 不在家长设定的答题时段内：整机静默，不锁屏也不出题。
+        // 放在 parentPaused 之后、孩子档案解析之前——静默期连「谁在看电视」都不用问。
+        if (!inScheduleWindow()) {
+            enterQuiet()
+            return
+        }
         if (child == null) {
             if (Children.all.size <= 1) {
                 child = Children.all.firstOrNull()
@@ -177,6 +183,11 @@ class SessionController(
         // 就会再调一次（DeviceLink.onBound）。原来这里无条件 beginRound()，于是每次
         // 开关机把应用拉起来，已落盘的观看时段都会被清零、退回答题页——孩子刚答对
         // 一关机就被要求重新答题。已有会话时一律走 start() 的续看判定，绝不无条件清零。
+        // 时段外同样不能 beginRound：那会把「静默」直接变成「弹答题页」。
+        if (!inScheduleWindow()) {
+            enterQuiet()
+            return
+        }
         if (!firstSetup) {
             if (!started) {
                 start(fromBoot = true)
@@ -397,6 +408,17 @@ class SessionController(
     /** 由前台服务每 500ms 调用一次。 */
     fun tick() {
         val now = SystemClock.elapsedRealtime()
+        // 时段判断用校准后的墙钟，孩子改电视时间切不出去也进不来。
+        val inWindow = inScheduleWindow()
+        if (!inWindow) {
+            if (phase != LockPhase.QUIET) enterQuiet()
+            return
+        }
+        if (phase == LockPhase.QUIET) {
+            // 到点进入时段：立刻出题（静默期不保留剩余时长，每天从答题开始）。
+            beginRound()
+            return
+        }
         if (clockRolledBack()) {
             beginRound()
             return
@@ -524,6 +546,40 @@ class SessionController(
     fun needsPinToSwitch(childId: String): Boolean {
         val defaultId = config.defaultChildId ?: return false
         return defaultId != childId
+    }
+
+    /** 当前是否在家长设定的答题时段内；时段功能关闭时永远为 true（保持全天锁屏）。 */
+    fun inScheduleWindow(nowWallMillis: Long = config.calibratedNow()): Boolean =
+        config.lockSchedule().contains(nowWallMillis)
+
+    /**
+     * 进入静默期：不在答题时段，整机不设防。
+     *
+     * 落盘「已锁定 + 剩余 0」，保证下一个时段开始时是从答题开始，而不是接着昨天剩下的时长；
+     * 同时清掉进行中的答题/冷却状态，避免下次进入时段还带着上一轮的题。
+     */
+    private fun enterQuiet() {
+        if (phase == LockPhase.QUIET) return
+        phase = LockPhase.QUIET
+        question = null
+        feedback = FeedbackKind.NONE
+        feedbackAt = 0L
+        streak = 0
+        wrongCount = 0
+        verifyPending = false
+        verifyRemaining = 0
+        pendingUnlockAt = 0L
+        pendingNextAt = 0L
+        cooldownUntil = 0L
+        remainingSeconds = 0
+        usageAccumMillis = 0L
+        lastUsageTick = 0L
+        config.commitLockState(
+            lockedNow = true,
+            remaining = 0L,
+            seenWallMillis = System.currentTimeMillis()
+        )
+        publish()
     }
 
     private fun beginRound() {

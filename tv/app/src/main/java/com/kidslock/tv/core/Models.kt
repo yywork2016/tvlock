@@ -153,7 +153,19 @@ enum class LockPhase {
     LOCKED,
     UNLOCKED,
     TODAY_END,
-    PARENT_PAUSED
+    PARENT_PAUSED,
+
+    /**
+     * 静默期：当前不在家长设定的答题时段内。
+     *
+     * 与 PAUSED 的区别是「不存在这件事」——不锁屏、不拦应用、不显示倒计时挂件，
+     * 孩子按 HOME 也不会被抢回前台，整机跟没装这个应用一样。
+     */
+    QUIET;
+
+    /** 需要拦着孩子（抢前台、吞返回键、钉住任务）。 */
+    val enforcesLock: Boolean
+        get() = this != UNLOCKED && this != QUIET
 }
 
 enum class FeedbackKind {

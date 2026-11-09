@@ -158,6 +158,9 @@ CREATE TABLE IF NOT EXISTS device_configs (
     group_size           INTEGER NOT NULL DEFAULT 5,
     pass_ratio           REAL NOT NULL DEFAULT 0.6,
     study_plan_json      TEXT NOT NULL DEFAULT '',
+    schedule_enabled     INTEGER NOT NULL DEFAULT 0,
+    schedule_start       TEXT NOT NULL DEFAULT '17:00',
+    schedule_end         TEXT NOT NULL DEFAULT '20:00',
     version              INTEGER NOT NULL DEFAULT 1,
     updated_at           TEXT NOT NULL
 );

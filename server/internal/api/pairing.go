@@ -294,6 +294,9 @@ func (h *Handler) configView(cfg *store.Config, plan ...string) gin.H {
 		"group_size":          cfg.GroupSize,
 		"pass_ratio":          cfg.PassRatio,
 		"study_plan":          cfg.StudyPlan,
+		"schedule_enabled":    cfg.ScheduleEnabled,
+		"schedule_start":      cfg.ScheduleStart,
+		"schedule_end":        cfg.ScheduleEnd,
 		"version":             cfg.Version,
 		"updated_at":          cfg.UpdatedAt,
 		"entitlements": gin.H{

@@ -227,6 +227,12 @@ class DeviceLink(
             config.offlineMaxRoundsPerDay = remote.offlineMaxRoundsPerDay
             config.configVersion = remote.version
 
+            // 答题解锁时段：家长在手机上设定，服务端为准。
+            // 只改内存+落盘，具体生效由 SessionController.tick() 重新判定。
+            config.scheduleEnabled = remote.scheduleEnabled
+            config.scheduleStart = remote.scheduleStart
+            config.scheduleEnd = remote.scheduleEnd
+
             // 真实孩子档案：绑定后必须用家长端维护的 ID 取题与上报，
             // 否则所有数据都会串到本地演示档案上。
             if (remote.children.isNotEmpty()) {
@@ -298,6 +304,8 @@ class DeviceLink(
             LockPhase.LOCKED -> "locked"
             LockPhase.TODAY_END -> "locked"
             LockPhase.PARENT_PAUSED -> "paused"
+            // 时段外静默：对家长端来说就是「没在管」，不是锁定也不是暂停。
+            LockPhase.QUIET -> "idle"
             LockPhase.PAIRING, LockPhase.CHILD_SELECT -> "idle"
         }
         // 断网期间的解锁按离线计：服务端据此累加 offline_unlock_count，
@@ -425,7 +433,7 @@ class DeviceLink(
         (e.message ?: e.javaClass.simpleName).take(48)
 
     private fun LockPhase.isActiveSession(): Boolean =
-        this == LockPhase.LOCKED || this == LockPhase.UNLOCKED ||
+        this == LockPhase.LOCKED || this == LockPhase.UNLOCKED || this == LockPhase.QUIET ||
             this == LockPhase.TODAY_END || this == LockPhase.PARENT_PAUSED ||
             this == LockPhase.CHILD_SELECT
 
