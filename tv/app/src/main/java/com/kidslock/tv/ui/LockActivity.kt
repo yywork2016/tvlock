@@ -143,23 +143,15 @@ class LockActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * 方向键改了选中下标后，显式标脏一次。
-     *
-     * 为什么不能只靠 Compose 自己的 invalidate：这台小米电视上实测出现过
-     * 「重组已经跑完、屏幕还停在上一帧」（状态到了 D，截图仍是 A），
-     * 属于合成链路把这一帧吞掉，补一次标脏成本几乎为零：同一 vsync 内的
-     * 重复 invalidate 会被 ViewRootImpl 合并，不会多画一帧。
-     *
-     * 两个坑都踩过，别改回去：
-     *  - 只标 ComposeView 时完全不安排 traversal（dumpsys gfxinfo 里
-     *    Total frames rendered 为 0，画面纹丝不动）；标 decorView 才出帧。
-     *  - 用 postDelayed 隔 50ms 补第二帧看着更保险，实际等于把画面推迟 50ms
-     *    才更新——正好是我们要修的「慢半拍」，删掉。
-     */
-    private fun forceRedraw() {
-        window.decorView.invalidate()
-    }
+    // 这里刻意不手动 invalidate。
+    //
+    // 曾经为了防「改了状态画面不动」，在按键时补过一刀 window.decorView.invalidate()，
+    // 还试过 postDelayed(50) 再补一帧。实机对比下来：加与不加，帧数完全一样
+    // （都是「一次按键一帧、40ms」），这一刀并没有真的解决问题；而按
+    // 「按键 → 组合 → 绘制」的顺序看，它反而可能在组合之前先把当前帧占掉
+    // （那一帧画的是旧内容），把重组后真正该画的帧挤到下一轮去。
+    // 补延迟的那一版更糟：等于把画面推迟 50ms 才更新，正是要修的「慢半拍」。
+    // 现在只让 Compose 自己标脏，实测一次按键一帧、40ms，家长确认「一按就动」。
 
     override fun onResume() {
         super.onResume()
@@ -288,7 +280,6 @@ class LockActivity : ComponentActivity() {
             else -> return true
         }
 
-        val before = quizSelected
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> if (quizSelected % 2 == 1) quizSelected -= 1
             KeyEvent.KEYCODE_DPAD_RIGHT -> if (quizSelected % 2 == 0 && quizSelected + 1 < optionCount) {
@@ -298,9 +289,6 @@ class LockActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_DOWN -> if (quizSelected + 2 < optionCount) quizSelected += 2
             else -> AppGraph.session.answer(quizSelected)
         }
-        // 选中真的变了才补一次标脏。Compose 自己也会 invalidate，
-        // 但实测这台电视偶发「只改状态不出帧」，补一刀成本很低（同一帧内合并）。
-        if (quizSelected != before) forceRedraw()
         return true
     }
 
