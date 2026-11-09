@@ -1,7 +1,7 @@
 # 答题解锁时段（家长可在小程序 / iOS 配置）
 
 日期：2026-11-09
-状态：已上线（服务端 v2026-11-09 / TV 0.3.4 / iOS ParentApp）
+状态：已上线（服务端 v2026-11-09 / TV 0.3.7 / iOS ParentApp）
 
 ## 一句话
 
@@ -69,6 +69,32 @@ iOS 端实现要点：
 出时段时 `enterQuiet()` 会落盘「已锁定 + 剩余 0」，含义是：本时段没用完的观看时长不跨时段结余，
 下个时段从答题开始。每日累计用量（`daily_usage`）不受影响。
 
+## 到点的两条独立通路（0.3.7 补齐）
+
+静默期是一天里最长的一段（17:00–20:00 之外有 21 小时），应用一直在后台，被系统冻结的概率最高。
+原来「到点」只有一条通路：`tick()` 每 500ms 检查一次。进程一旦被冻结，Handler 队列就停在那里，
+再也不会跳到「进时段」那一帧——家长看到的就是「到点了没锁」。
+
+0.3.7 增加第二条通路 `ScheduleStartReceiver`（`AlarmManager.setExactAndAllowWhileIdle` + `RTC_WAKEUP`）：
+
+| 通路 | 由谁持有 | 进程被冻结 | 进程被杀 |
+|---|---|---|---|
+| `tick()` 500ms | 应用主线程 | ❌ 停摆 | ❌ 无 |
+| 边界闹钟 | 系统 AlarmManager | ✅ 照常唤醒 | ✅ 重建进程投递 |
+| 守护包 15s 广播 | `com.kidslock.guard` | ✅ | ✅（守护包自己被杀时 ❌） |
+
+要点：
+
+- 只排「时段开始」一个边界，时段结束不需要动作（本来就该回到静默）；
+- 闹钟触发后先 `session.start()` 让状态机按墙钟重判，只有 `phase.enforcesLock` 才 `startActivity`，
+  避免时钟被改 / 闹钟提前到时误闪答题页；
+- 熄屏（STR 待机）时主动 `cancel`：待机不需要锁屏，留着 RTC_WAKEUP 反而会把电视从待机里叫醒；
+  亮屏时按当前配置重排；
+- 精确闹钟权限靠 `USE_EXACT_ALARM`（侧载即授予，`dumpsys alarm` 里可见
+  `exactAllowReason=policy_permission`），拿不到时退回 `setAndAllowWhileIdle`；
+- 从广播里 `startActivity` 在该机型放行，系统日志原文：
+  `Background activity start for com.kidslock.tv allowed because SYSTEM_ALERT_WINDOW permission is granted.`
+
 ## 验收记录（2026-11-09，小米电视 192.168.1.100）
 
 1. 线上库写入 17:00–20:00 后，TV 心跳拉到 v4，`kidslock_prefs.xml` 出现 `schedule_enabled=true`；
@@ -77,6 +103,26 @@ iOS 端实现要点：
 4. 时段内 `power` 键熄屏/亮屏：回来后仍是答题页（`topResumedActivity=LockActivity`）；
 5. 时段内 `force-stop` 主应用再拉起：仍出题，没有停在配对页/静默；
 6. 改回 17:00–20:00：答题页自动消失，回到影视画面；时段外开关机也不再闪锁屏。
+
+## 验收记录（2026-11-09 晚，0.3.6 / 0.3.7 复测）
+
+线上配置全程 `17:00–20:00`，测试时临时改短时段、测完恢复（config v19）。
+
+1. **进程活着 + 静默期等到点**：设 21:53–21:56，21:52:56 前台还是小米首页，21:53:00
+   `Displayed com.kidslock.tv/.ui.LockActivity`，21:53:08 采到答题页；pid 全程未变（3549）；
+2. **时段结束自动退出**：21:56 整点后前台回 `com.mitv.tvhome`，pid 仍是 3549，无残留遮罩；
+3. **静默期被 force-stop**：`am force-stop com.kidslock.tv` 后 1.9 秒，
+   `Start proc 6233:com.kidslock.tv` 由 `KeepAliveReceiver` 广播拉起（守护包 `FLAG_INCLUDE_STOPPED_PACKAGES`）；
+4. **清理后到点**：设 22:00–22:03，pid 6233 在 22:00 自动拉起答题页；
+5. **边界闹钟独立生效**：设 22:12–22:16，`dumpsys alarm` 出现
+   `RTC origWhen=2026-11-09 22:12:00.000 exactAllowReason=policy_permission`；
+   22:12:00.791 日志 `KidsLockSchedule: schedule start alarm fired`，同时系统日志确认
+   `Background activity start ... allowed because SYSTEM_ALERT_WINDOW`，答题页到点显示；
+   触发后自动排下一天 17:00（恢复线上配置后）；
+6. **待机摘闹钟**：熄屏时 `cancel`，亮屏重排（避免 RTC_WAKEUP 把电视从待机叫醒）。
+
+结论：「到点没拉起来」在 0.3.6 的机制下（tick + 守护包）实测已能工作；0.3.7 再把
+「进程被冻结」这条最可能的漏网路径补上，三条通路互不依赖。
 
 iOS 侧在 Windows 上无法编译，用字段级契约自检代替（`node ios/tools/check-contract.js`）：
 19 项全绿，其中「时段字段齐全 / 时段原值写回 / 乐观锁 40901 / 25:00 被拒 40001」四项覆盖本次改动。

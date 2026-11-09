@@ -29,6 +29,10 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- 时段边界闹钟：静默期到点必须准时（±几分钟就失去意义）。
+         USE_EXACT_ALARM 侧载即授予；两者都被拒时退回 setAndAllowWhileIdle。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <!-- M0 服务端跑在局域网 HTTP（ws://），公网化前必须改为 HTTPS/WSS 并收紧该配置 -->
     <application
@@ -116,6 +120,13 @@
 
         <receiver
             android:name=".service.WatchdogReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- 时段边界闹钟：静默期进程被冻结时，只有系统 RTC 闹钟还能把锁屏页拉起来。
+             exported=false：只接自己排的 PendingIntent。 -->
+        <receiver
+            android:name=".service.ScheduleStartReceiver"
             android:enabled="true"
             android:exported="false" />
 

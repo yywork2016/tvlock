@@ -41,6 +41,28 @@ data class LockSchedule(
     /** 供界面显示，如「17:00–20:00」。 */
     fun text(): String = "$start–$end"
 
+    /**
+     * 下一个「时段开始」的墙钟时刻（毫秒），用于排边界闹钟。
+     *
+     * 时段功能关闭（全天生效）时没有边界，返回 null。
+     * 当前已过今天的开始时刻就顺延到明天——静默期每天都会用到这条。
+     */
+    fun nextStartAt(nowMillis: Long): Long? {
+        if (!enabled) return null
+        val from = startMinute ?: return null
+        val calendar = Calendar.getInstance(ZONE).apply {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, from / 60)
+            set(Calendar.MINUTE, from % 60)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (calendar.timeInMillis <= nowMillis) {
+            calendar.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return calendar.timeInMillis
+    }
+
     companion object {
         const val DEFAULT_START = "17:00"
         const val DEFAULT_END = "20:00"

@@ -26,8 +26,8 @@ android {
         // 0.3.4：答题解锁时段——时段外静默（不锁屏/不拦应用/无挂件），时段内照常要求答题。
         // 0.3.3：开关机被拉起来后不再清零观看时段（DeviceLink 重连/档案同步不再重开一轮）。
         // 0.3.2：待机唤醒兜底——屏幕态轮询自愈，修复反复开关电视后界面不再出现。
-        versionCode = 18
-        versionName = "0.3.6"
+        versionCode = 19
+        versionName = "0.3.7"
         buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 

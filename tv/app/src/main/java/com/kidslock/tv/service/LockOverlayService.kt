@@ -98,6 +98,9 @@ class LockOverlayService : Service() {
     private var pendingAttemptAt = 0L
     private var usagePollCounter = 0
 
+    /** 上一次同步过的相位，用于「进入静默期」时排时段边界闹钟（只排一次）。 */
+    private var lastSyncedPhase: LockPhase? = null
+
     /** 检测到「锁屏被切走」的时刻，用于统计实际覆盖耗时（方案 §TV-06）。 */
     private var coverageStartAt = 0L
 
@@ -119,8 +122,12 @@ class LockOverlayService : Service() {
                 screenOn = interactive
                 AppGraph.session.setScreenOn(interactive)
                 if (interactive) {
+                    ScheduleStartReceiver.schedule(this@LockOverlayService)
                     requestReassert("poll_screen_on", 300L)
                 } else {
+                    // 待机期间不需要锁屏，把 RTC 闹钟摘掉，避免到点把电视从 STR 唤醒。
+                    // 下次亮屏时按当前配置重排（见上面的 schedule）。
+                    ScheduleStartReceiver.cancel(this@LockOverlayService)
                     scheduleStandbyExit()
                 }
                 syncSurfaces()
@@ -141,12 +148,16 @@ class LockOverlayService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOn = false
                     AppGraph.session.setScreenOn(false)
+                    // 待机时摘掉时段闹钟：RTC_WAKEUP 会把电视从 STR 里叫醒，
+                    // 而待机期间本来就不需要锁屏。亮屏时重排。
+                    ScheduleStartReceiver.cancel(this@LockOverlayService)
                     scheduleStandbyExit()
                 }
 
                 Intent.ACTION_SCREEN_ON -> {
                     screenOn = true
                     AppGraph.session.setScreenOn(true)
+                    ScheduleStartReceiver.schedule(this@LockOverlayService)
                     requestReassert("screen_on", 500L)
                 }
             }
@@ -254,6 +265,16 @@ class LockOverlayService : Service() {
             return
         }
         val ui = AppGraph.session.ui.value
+        // 时段边界闹钟：静默期没有界面、也没有任何用户操作，进程最容易被冻结，
+        // 到点只能靠系统 RTC 闹钟叫醒（tick 一旦停摆就再也跳不到「进时段」那一帧）。
+        // 进入 QUIET 时立刻排，之后每分钟兜底对齐一次——家长在手机上改时段后
+        // 不必等进程重启，闹钟会在下一次对齐时重设。
+        if (ui.phase != lastSyncedPhase) {
+            lastSyncedPhase = ui.phase
+            if (ui.phase == LockPhase.QUIET) ScheduleStartReceiver.schedule(this)
+        } else if (ui.phase == LockPhase.QUIET && tickCount % 120 == 0L) {
+            ScheduleStartReceiver.schedule(this)
+        }
         when {
             // 静默期：既没有挂件也没有遮罩，更不能把锁屏页拉起来。
             ui.phase == LockPhase.QUIET -> {
