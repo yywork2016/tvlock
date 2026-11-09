@@ -29,6 +29,16 @@ class WakeReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         Log.i(TAG, "action=$action")
 
+        // 熄屏途中不要启动任何东西：小米在熄屏那一刻由 com.xiaomi.mitv.settings
+        // 主动 force-stop 所有第三方应用（日志：goToSleepByMitv →
+        // Force stopping com.kidslock.tv ... from pid <settings>），本包若正在
+        // 处理广播就会被一起停掉；stopped=true 之后连显式广播也收不到，
+        // 整条唤醒链就断了。宁可这次不处理，也不能让包被打上 stopped。
+        if (!isInteractive(context) && action != ACTION_PING) {
+            exitSoon()
+            return
+        }
+
         when (action) {
             Intent.ACTION_SCREEN_ON,
             Intent.ACTION_USER_PRESENT,
@@ -57,8 +67,13 @@ class WakeReceiver : BroadcastReceiver() {
                 wakeGuard(context)
             }
         }
-        // 无论是否命中，处理完就退出进程：本包不允许在待机期间留下任何进程。
+        // 处理完立刻退出：待机期间必须零进程，否则下一次熄屏会被清理器抓住。
         exitSoon()
+    }
+
+    private fun isInteractive(context: Context): Boolean {
+        val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return power?.isInteractive ?: true
     }
 
     /**
@@ -105,7 +120,10 @@ class WakeReceiver : BroadcastReceiver() {
     /** 延迟自杀：确保系统已把上面两条广播派发出去。 */
     private fun exitSoon() {
         Thread {
-            Thread.sleep(800L)
+            // 800ms 太长：熄屏恰好在处理广播期间发生时，清理器会把本包一起
+            // force-stop（stopped=true 后再也收不到广播）。缩到 250ms，
+            // 只留系统派发那条显式广播的时间。
+            Thread.sleep(250L)
             android.os.Process.killProcess(android.os.Process.myPid())
         }.start()
     }

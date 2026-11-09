@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.kidslock.tv.core.AccessibilityGuard
 import com.kidslock.tv.core.AppGraph
 import com.kidslock.tv.service.LockOverlayService
 import com.kidslock.tv.service.WatchdogReceiver
@@ -14,6 +15,10 @@ class KidsLockApp : Application() {
         super.onCreate()
         AppGraph.init(this)
         createNotificationChannel()
+        // 无障碍授权被系统清掉后进程会退化成 cached 并被冻结（tick 停摆，
+        // 观看倒计时不走、到点也不拉回答题页）。每次进程起来先自检补回，
+        // 没拿到 WRITE_SECURE_SETTINGS 时静默失败。
+        AccessibilityGuard.ensure(this)
         WatchdogReceiver.schedule(this)
         // 配对轮询 / 心跳 / WS 与 Application 同生命周期，不随锁屏页重建而中断。
         AppGraph.startNetwork()

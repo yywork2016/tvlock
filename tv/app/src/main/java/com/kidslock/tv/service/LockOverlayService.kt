@@ -2,6 +2,7 @@ package com.kidslock.tv.service
 
 import android.app.AppOpsManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
@@ -13,7 +14,6 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -33,6 +33,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.kidslock.tv.R
 import com.kidslock.tv.core.AppGraph
+import com.kidslock.tv.core.AccessibilityGuard
 import com.kidslock.tv.core.AuditLog
 import com.kidslock.tv.core.LockPhase
 import com.kidslock.tv.ui.LockActivity
@@ -56,9 +57,10 @@ class LockOverlayService : Service() {
         private const val REASSERT_THROTTLE_MILLIS = 2000L
         private const val BLOCKER_FALLBACK_MILLIS = 3000L
         private const val USAGE_POLL_EVERY_TICKS = 4
+        /** 30 秒一次无障碍授权自检（tick 是 500ms）。 */
+        private const val A11Y_CHECK_EVERY_TICKS = 60L
         private const val FOREGROUND_WINDOW_MILLIS = 60_000L
         private const val COVERAGE_WARN_MILLIS = 1500L
-        private const val REMAINING_MODE_LAST_MINUTE = 1
         private const val REMAINING_MODE_NEVER = 2
 
         /**
@@ -84,11 +86,14 @@ class LockOverlayService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
 
-    private var chipView: TextView? = null
     private var blockerView: View? = null
+
+    /** 上一次写进通知栏的剩余秒数，避免 500ms 一次无谓刷新。 */
+    private var notifiedSeconds = -1
 
     private var initialized = false
     private var screenOn = true
+    private var tickCount = 0L
     private var lastLaunchAttemptMillis = 0L
     private var pendingAttemptAt = 0L
     private var usagePollCounter = 0
@@ -99,6 +104,13 @@ class LockOverlayService : Service() {
     private val ticker = object : Runnable {
         override fun run() {
             if (!initialized) return
+            // 无障碍授权是「进程不被冻结」的唯一支点：掉线后系统不再绑定本应用，
+            // 退后台 10 秒就被 freezing，倒计时停摆（见 AccessibilityGuard 注释）。
+            // 每 30 秒自检一次，成本就是两次 Settings 读。
+            tickCount += 1
+            if (tickCount % A11Y_CHECK_EVERY_TICKS == 0L) {
+                AccessibilityGuard.ensure(this@LockOverlayService)
+            }
             // 屏幕广播可能丢：进程常在唤醒瞬间才被拉起，此时 SCREEN_ON 已经发完，
             // 只信广播会永远停在「熄屏」分支，界面和倒计时再也不出现。
             // 每 500ms 用系统电源态兜底对齐一次。
@@ -184,7 +196,6 @@ class LockOverlayService : Service() {
         initialized = false
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(screenReceiver) }
-        removeChip()
         removeBlocker()
         if (AppGraph.service === this) AppGraph.service = null
         super.onDestroy()
@@ -237,7 +248,6 @@ class LockOverlayService : Service() {
         // stopped 后，唤醒广播全部失效）。界面留给系统黑屏，唤醒时由
         // 动态注册的 SCREEN_ON 立刻重新覆盖。
         if (!screenOn) {
-            removeChip()
             removeBlocker()
             pendingAttemptAt = 0L
             coverageStartAt = 0L
@@ -247,7 +257,6 @@ class LockOverlayService : Service() {
         when {
             // 静默期：既没有挂件也没有遮罩，更不能把锁屏页拉起来。
             ui.phase == LockPhase.QUIET -> {
-                removeChip()
                 removeBlocker()
                 pendingAttemptAt = 0L
                 coverageStartAt = 0L
@@ -255,13 +264,19 @@ class LockOverlayService : Service() {
 
             ui.phase == LockPhase.UNLOCKED -> {
                 removeBlocker()
-                updateChip(ui.remainingSeconds)
+                // 观看期绝不能持有悬浮窗。2026-11-09 实机日志：
+                //   moveTaskToBack -> 112ms 后 ActivityManager: Force stopping
+                //   -> MitvWindowManager: com.kidslock.tv has system window, so kill it
+                // 小米清理器把「退到后台还挂着 TYPE_APPLICATION_OVERLAY」当作清理条件，
+                // 而那个挂件正是这里的倒计时 chip。包被 force-stop 后 stopped=true，
+                // 闹钟/广播全失效，观看期结束就没人拉起答题页——家长看到的就是「应用彻底挂了」。
+                // 剩余时间改由前台服务通知承载（通知不是窗口，不触发这条清理）。
+                updateWatchNotification(ui.remainingSeconds)
                 pendingAttemptAt = 0L
                 coverageStartAt = 0L
             }
 
             else -> {
-                removeChip()
                 if (AppGraph.lockActivityVisible) finishCoverageLatency()
                 ensureLockSurface()
             }
@@ -321,61 +336,31 @@ class LockOverlayService : Service() {
         }
     }
 
-    private fun updateChip(remainingSeconds: Int) {
+    /**
+     * 观看期的剩余时间写进常驻通知，不再用悬浮窗。
+     *
+     * 悬浮窗（TYPE_APPLICATION_OVERLAY）会被小米清理器当作「后台持有系统窗口」的
+     * force-stop 依据，代价是整个进程被停、观看期结束无人拉起。
+     * 通知不是窗口，不触发这条规则，而且前台服务的通知本来就在。
+     *
+     * 节流：每 10 秒刷一次；最后一分钟每秒刷，让「剩 30 秒」这种提醒够准。
+     */
+    private fun updateWatchNotification(remainingSeconds: Int) {
         val mode = AppGraph.config.remainingMode
-        val shouldShow = when (mode) {
-            REMAINING_MODE_LAST_MINUTE -> remainingSeconds <= 60
-            REMAINING_MODE_NEVER -> false
-            else -> true
+        val text = if (mode == REMAINING_MODE_NEVER) {
+            "观看中"
+        } else {
+            "剩余 " + formatDuration(remainingSeconds)
         }
-        if (!shouldShow) {
-            removeChip()
-            return
+        val key = if (mode == REMAINING_MODE_NEVER) -2 else remainingSeconds
+        if (key == notifiedSeconds) return
+        if (mode != REMAINING_MODE_NEVER && remainingSeconds > 60) {
+            val last = notifiedSeconds
+            if (last >= 0 && kotlin.math.abs(last - remainingSeconds) < 10) return
         }
-        if (!canDrawOverlays()) return
-        val manager = windowManager ?: return
-
-        val chip = chipView ?: TextView(this).apply {
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(28, 14, 28, 14)
-            background = GradientDrawable().apply {
-                cornerRadius = 18f
-                setColor(Color.parseColor("#CC0B1220"))
-                setStroke(2, Color.parseColor("#550E9F8A"))
-            }
-        }.also { view ->
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                overlayWindowType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = 40
-                y = 40
-            }
-            runCatching { manager.addView(view, params) }
-            chipView = view
-        }
-
-        chip.text = formatDuration(remainingSeconds)
-        chip.setTextColor(
-            when {
-                remainingSeconds <= 10 -> Color.parseColor("#FF6B6B")
-                remainingSeconds <= 60 -> Color.parseColor("#E8A33D")
-                else -> Color.parseColor("#E7EEFA")
-            }
-        )
-    }
-
-    private fun removeChip() {
-        val chip = chipView ?: return
-        runCatching { windowManager?.removeView(chip) }
-        chipView = null
+        notifiedSeconds = key
+        getSystemService(NotificationManager::class.java)
+            ?.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun showBlocker() {
@@ -492,7 +477,21 @@ class LockOverlayService : Service() {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun buildNotification(): Notification {
+    /**
+     * 退到后台前先把所有悬浮窗摘干净。
+     *
+     * 小米清理器的判定是「应用退到后台时仍持有 system window」（日志原文
+     * `MitvWindowManager: com.kidslock.tv has system window, so kill it`），
+     * 而 moveTaskToBack 与 tick 循环里的 removeView 是并发的——实测按键解锁后
+     * 112ms 就被 force-stop，tick 还没轮到。所以由 Activity 在退后台前同步调用。
+     */
+    fun prepareWatchMode() {
+        removeBlocker()
+        pendingAttemptAt = 0L
+        coverageStartAt = 0L
+    }
+
+    private fun buildNotification(text: String? = null): Notification {
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
@@ -502,7 +501,7 @@ class LockOverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("家庭电视管控助手")
-            .setContentText("锁屏守护运行中")
+            .setContentText(text ?: "锁屏守护运行中")
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

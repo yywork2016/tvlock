@@ -19,12 +19,15 @@ android {
         applicationId = "com.kidslock.tv"
         minSdk = 24
         targetSdk = 34
+        // 0.3.6：观看期不再挂倒计时悬浮窗——小米清理器看到「后台持有 system window」
+        //        会 force-stop 整个包（112ms 内），包 stopped 后观看期结束无人拉起答题页。
+        //        剩余时间改由前台服务通知显示。
         // 0.3.5：遥控器方向键手感——按下即响应、去掉选项的补间动画（一次按键从 4 帧降到 1 帧）。
         // 0.3.4：答题解锁时段——时段外静默（不锁屏/不拦应用/无挂件），时段内照常要求答题。
         // 0.3.3：开关机被拉起来后不再清零观看时段（DeviceLink 重连/档案同步不再重开一轮）。
         // 0.3.2：待机唤醒兜底——屏幕态轮询自愈，修复反复开关电视后界面不再出现。
-        versionCode = 17
-        versionName = "0.3.5"
+        versionCode = 18
+        versionName = "0.3.6"
         buildConfigField("String", "SERVER_BASE_URL", "\"$defaultServerUrl\"")
     }
 

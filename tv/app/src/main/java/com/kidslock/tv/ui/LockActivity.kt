@@ -312,9 +312,9 @@ class LockActivity : ComponentActivity() {
             // 观看期不 finish 答题页：小米电视会在应用失去最后一个可见
             // Activity 后 force-stop 整个进程（2026-11-08 实证，77ms 内），
             // 看门狗/心跳/悬浮窗全部失效，观看期结束时无人拉起答题。
-            // 改为把窗口变成透明 + 不抢焦点 + 不拦按键，下层视频应用照常
-            // 收遥控器事件；倒计时归零后 LockOverlayService 会把本页拉回
-            // 前台并恢复窗口属性，原地继续出题。
+            // 也不能「退后台 + 留倒计时悬浮窗」：小米清理器把「后台持有
+            // system window」当成清理条件（见 applyWatchMode 注释），
+            // 所以退后台前必须先摘掉全部悬浮窗。
             //
             // 静默期（不在答题时段）同理退到后台，只是不显示倒计时挂件：
             // 家长要求的「其他时间静默关闭」不能变成「一开电视就黑屏」。
@@ -648,12 +648,35 @@ class LockActivity : ComponentActivity() {
      * 注意：不能用「透明窗口 + FLAG_NOT_FOCUSABLE」方案——电视上本应用仍是
      * 前台焦点应用，遥控器按键会派发给没有焦点窗口的应用，5 秒即 ANR
      * （2026-11-08 20:55:45 实证）。
+     *
+     * 退后台前必须先把悬浮窗摘掉。2026-11-09 21:55 实证（logcat）：
+     *   moveTaskToBack  20:55:25.909
+     *   Force stopping  20:55:26.021（112ms 后）
+     *   MitvWindowManager: com.kidslock.tv has system window, so kill it
+     * 也就是说「退到后台还挂着倒计时悬浮窗」会被小米清理器直接强停整个包，
+     * 包 stopped 后闹钟/广播全失效，观看期结束没人拉起答题页——正是家长
+     * 反馈的「答对以后应用彻底挂了」。倒计时因此改由前台服务通知承载。
      */
     private fun applyWatchMode(watching: Boolean) {
         if (watching == watchMode) return
         watchMode = watching
         if (watching) {
-            runCatching { moveTaskToBack(true) }
+            // 与 tick 循环的 removeView 竞态：实测 112ms 就被强停，tick 还没轮到，
+            // 所以这里同步摘一次。
+            AppGraph.service?.prepareWatchMode()
+            // 退后台之前先把前台服务升起来。
+            // 2026-11-09 21:02 日志（0.3.6 实测）：
+            //   AppsRelaunchController: Refused to start foreground service
+            //   (startServiceLocked / setServiceForegroundLocked), isCallerSystem=false
+            //   ActivityManager: freezing 1319 com.kidslock.tv   ← 退后台 10 秒后
+            // 进程一旦变成 cached 就再也升不了前台，10 秒后被冻结，服务 tick 停摆：
+            // 倒计时不走、归零也不拉回答题页，家长看到的就是「应用彻底挂了」。
+            // 应用还可见时调用是可以起来的，所以先启动、宽限几百毫秒再退后台。
+            LockOverlayService.start(this)
+            window.decorView.postDelayed(
+                { runCatching { moveTaskToBack(true) } },
+                FOREGROUND_GRACE_MILLIS
+            )
         }
     }
 
@@ -684,6 +707,11 @@ class LockActivity : ComponentActivity() {
     private companion object {
         const val MENU_LONG_PRESS_MILLIS = 5000L
         const val NOTIFICATION_PERMISSION_REQUEST = 100
+        /**
+         * 退后台前留给前台服务升起来的时间。
+         * 小米的 AppsRelaunchController 拒绝后台应用启动前台服务，只在应用还可见时放行。
+         */
+        const val FOREGROUND_GRACE_MILLIS = 300L
         /** 长按方向键时，两格之间的最小间隔。 */
         const val REPEAT_STEP_MILLIS = 90L
         /**

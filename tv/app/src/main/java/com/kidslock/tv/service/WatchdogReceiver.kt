@@ -11,6 +11,10 @@ import android.os.SystemClock
 class WatchdogReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // 进程被冻结时闹钟是唯一还能把它叫醒的东西（冻结不清闹钟，force-stop 才清）。
+        // 醒来第一件事把无障碍授权补回去，否则下一次退后台又是「cached -> 冻结」，
+        // 服务 tick 停摆，观看倒计时不走。
+        com.kidslock.tv.core.AccessibilityGuard.ensure(context)
         LockOverlayService.start(context, fromBoot = true)
         schedule(context)
     }

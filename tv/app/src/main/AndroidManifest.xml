@@ -20,6 +20,12 @@
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 装机脚本一次 pm grant（development 级权限）。用于把被小米周期性清空的
+         无障碍授权补回来——授权掉线后进程失去系统绑定，退后台 10 秒即被冻结，
+         观看倒计时停摆、到点也不会拉回答题页。未授权时静默降级。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -112,6 +118,30 @@
             android:name=".service.WatchdogReceiver"
             android:enabled="true"
             android:exported="false" />
+
+        <!-- 自己接小米的亮屏/待机恢复广播。守护包与唤醒包都会被 killAllThirdApp
+             置 stopped=true，只有本应用是「正常退出」（stopped=false），
+             所以这条是唤醒后最快恢复的通道（不用等 60 秒看门狗闹钟）。
+             这些 action 都非受保护，必须 exported=true 才收得到。 -->
+        <receiver
+            android:name=".service.WakeReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="mitv.action.STR_BOOT_COMPLETED" />
+                <action android:name="mitv.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.mitv.tvhome.action.PATCHWALL_START_COMPLETED" />
+                <action android:name="com.xiaomi.mitv.settings.MILINK_SECURITY_CHANGED" />
+                <action android:name="com.xiaomi.miplay.action.screensaver" />
+                <action android:name="com.xiaomi.miplay.action.PLAY_VIDEO_CHANGE" />
+                <action android:name="com.xiaomi.miplay.intent.action.lock_screen" />
+                <action android:name="mitv.goto.xiaoai_mode" />
+                <action android:name="mitv.exit.xiaoai_mode" />
+                <action android:name="mtk.intent.notify" />
+            </intent-filter>
+        </receiver>
 
         <!-- 独立守护包 com.kidslock.guard 每 15s 显式广播到这里拉活（见 KeepAliveReceiver 注释）。
              exported=true + 无 intent-filter：仅接受显式组件 Intent，第三方无法泛播触发。 -->

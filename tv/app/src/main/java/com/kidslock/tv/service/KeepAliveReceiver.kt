@@ -20,6 +20,9 @@ import android.content.Intent
 class KeepAliveReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        // 守护包每 15 秒一条，顺带把被小米清掉的无障碍授权补回去：
+        // 授权在，系统就绑定着本应用，进程不会退化成 cached 被冻结。
+        com.kidslock.tv.core.AccessibilityGuard.ensure(context)
         LockOverlayService.start(context, fromBoot = true)
         WatchdogReceiver.schedule(context)
     }

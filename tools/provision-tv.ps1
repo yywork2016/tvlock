@@ -148,6 +148,17 @@ if ($pidText) { Write-Ok "进程已启动 pid=$pidText" } else { Write-Warn "进
 
 Write-Step "授予增强权限"
 & $adbExe -s $target shell appops set $package GET_USAGE_STATS allow | Out-Null
+# 小米电视会周期性把 enabled_accessibility_services 清成 null。授权掉线后系统不再
+# 绑定本应用的无障碍服务，进程退化成普通 cached 进程，10 秒后被 freezing：服务
+# tick 停摆，观看倒计时不走、归零也不拉回答题页（家长看到「答对以后应用彻底挂了」）。
+# 给主应用同一个 development 级权限，让它自己把授权补回来；失败时静默降级。
+& $adbExe -s $target shell pm grant $package android.permission.WRITE_SECURE_SETTINGS 2>&1 | Out-Null
+$secureSettings = ((& $adbExe -s $target shell dumpsys package $package) | Out-String)
+if ($secureSettings -match "WRITE_SECURE_SETTINGS") {
+    Write-Ok "无障碍自愈权限已授予"
+} else {
+    Write-Warn "WRITE_SECURE_SETTINGS 未授予，无障碍掉线后无法自愈（依赖守护包）"
+}
 & $adbExe -s $target shell appops set $package SYSTEM_ALERT_WINDOW allow | Out-Null
 Write-Ok "使用情况访问 / 悬浮窗已放行"
 
