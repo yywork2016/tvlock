@@ -97,3 +97,60 @@ QUIET_SECONDS=45 DEV=192.168.1.100:5555 ./tools/tv-keyprobe.sh  # 先静止 45 �
   表现为「`am start` 报 ok，但 2 秒后前台又变回电视首页、进程也没了」。
   测试前把 `locked` 改回 `true`、`remaining_seconds` 改回 0（`run-as` 改 prefs，先停 guard/wake）。
 - 电视重启后「网络调试（ADB）」不会自动恢复，5555 不监听，需要人到电视上重新打开。
+
+## 八、观看期「按一次跳两格」（0.3.8）
+
+现象：答对解锁、回到小米首页/影视列表后，遥控器上下左右按一次焦点跳两格。
+
+### 先排除掉的部分
+
+- 当时 `com.kidslock.tv` 在后台，`dumpsys window windows` 里没有任何 kidslock 窗口，
+  `dumpsys input` 的焦点也不在它上面——应用没在收键。
+- 用 `input keyevent 22`（RIGHT）连发三次，再用 `uiautomator dump` 读 `focused="true"` 节点：
+  `[274,291][649,942]` → `[661,291][1051,942]` → `[1063,291][1453,942]`，
+  步长 387/402px，**一次注入只移动一格**。说明 tvhome 自身对单个事件的焦点移动是正常的，
+  「跳两格」只能是**一次按压产生了两个按键事件**。
+
+### 找到的干扰源
+
+观看期我们的无障碍服务仍然带着 `flagRequestFilterKeyEvents`：
+
+```xml
+android:accessibilityFlags="flagDefault|flagRequestFilterKeyEvents"
+```
+
+这个 flag 让系统**每派发一个按键都先跨进程问一遍本服务**。本服务跟主应用一起在后台，
+小米会周期性冻结进程，这一步就可能把按键拖慢甚至触发超时重投；用户这边看到的是
+「按了没反应」，手再补一下——落到电视界面上就是焦点跳两格。
+
+### 修法
+
+按相位动态增删这个 flag（`AccessibilityService.setServiceInfo`，XML 里已声明
+`canRequestFilterKeyEvents`，不需要重新绑定服务）：
+
+- `LockPhase.enforcesLock` 为 true（锁屏页）：**加上**过滤，才有能力吞返回键、感知 HOME；
+- 观看期 / 静默期：**去掉**过滤，把关卡还给系统自己，输入链路完全不经过本应用。
+
+代码：`LockAccessibilityService.setKeyFilterEnabled()` + `LockOverlayService.syncSurfaces()`
+里的相位分支；`onServiceConnected` 也会按当前相位纠一次（系统重绑后 flags 会回到 XML 默认值）。
+
+### 实机验证（2026-11-10，服务端时段临时改成 08:18–08:20，测完恢复 17:00–20:00）
+
+| 时刻 | 现象 | 日志 |
+|---|---|---|
+| 08:18 | 答题页弹起 | `KidsLockSchedule: schedule start alarm fired`、`Displayed LockActivity`、`KidsLockA11y: 开启按键过滤` |
+| 08:19 | 方向键正常、返回键被吞（前台仍是 LockActivity） | `KidsLockKey: code=20/22 action=0/1 lag=3–13ms` |
+| 08:20 | 退回 tvhome | `KidsLockA11y: 关闭按键过滤` |
+
+### 如果还复现
+
+电视上已挂着底层按键记录（`getevent -lt /dev/input/event3 > /data/local/tmp/keys.txt`）：
+
+```bash
+adb shell wc -l /data/local/tmp/keys.txt
+adb shell tail -20 /data/local/tmp/keys.txt
+```
+
+- 一次按压只有一组 `KEY_DPAD_* value 1/0` → 事件层没问题，是系统按键重复（按住超过 500ms
+  就会重复，50ms 一次），轻按即可；
+- 一次按压出现两组 `value 1`（`value 2` 是自动重复）→ 遥控器/蓝牙双发，换电池或重新配对。

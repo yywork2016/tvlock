@@ -271,6 +271,11 @@ class LockOverlayService : Service() {
         // 不必等进程重启，闹钟会在下一次对齐时重设。
         if (ui.phase != lastSyncedPhase) {
             lastSyncedPhase = ui.phase
+            // 只有锁屏页需要拦按键：观看期/静默期把无障碍的按键过滤关掉，
+            // 否则系统每派发一个按键都要先跨进程问一遍本服务。服务跟着主应用
+            // 在后台、偶发被冻结时，这一步会把按键拖慢或超时重投，用户看到的是
+            // 「按一次焦点跳两格」。关掉以后观看期的输入链路完全不经过本应用。
+            LockAccessibilityService.setKeyFilterEnabled(ui.phase.enforcesLock)
             if (ui.phase == LockPhase.QUIET) ScheduleStartReceiver.schedule(this)
         } else if (ui.phase == LockPhase.QUIET && tickCount % 120 == 0L) {
             ScheduleStartReceiver.schedule(this)
