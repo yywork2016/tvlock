@@ -89,7 +89,7 @@ cd tv
 # 产物：tv/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`local.properties` 需配置本机 `sdk.dir`（已被 `.gitignore` 忽略）。**不传 `-PkidslockServerUrl` 时会使用 `build.gradle.kts` 中写死的开发者服务器地址**，自建部署务必覆盖。
+`local.properties` 需配置本机 `sdk.dir`（已被 `.gitignore` 忽略）。不传 `-PkidslockServerUrl` 时默认使用 `http://127.0.0.1:8080`（仅本机 / 模拟器可用）；在电视或手机真机上请传 `-PkidslockServerUrl` 指向自己服务端的局域网地址或域名。
 
 ### 3. 家长端小程序
 
@@ -182,7 +182,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - 默认管理员口令等于没有口令：启动检查会拦截，务必设置强口令并固定 `KIDSLOCK_JWT_SECRET`。
 - 生产必须关闭 `KIDSLOCK_DEV_LOGIN`、`KIDSLOCK_EXPOSE_ANSWER`、`KIDSLOCK_ALLOW_DEFAULT_ADMIN`。
 - 不要提交 `.env`、`*.db`、`local.properties`、release keystore、安装包（`.gitignore` 已覆盖大部分，提交前仍请自查）。
-- **仓库中含开发者服务器地址**（`tv/app/build.gradle.kts`、`miniprogram/utils/store.js`、`miniprogram/pages/settings/settings.js`）。开源后该地址是公开信息：自建时请务必用 `-PkidslockServerUrl` / `baseUrl` 覆盖，并给自己的服务器配置防火墙、强口令与关闭开发登录。
+- 三端默认服务地址为回环地址 `http://127.0.0.1:8080`（`tv/app/build.gradle.kts`、`miniprogram/utils/store.js`、`ios/Sources/Core/AppState.swift`），真机部署请用 `-PkidslockServerUrl` / `baseUrl` 覆盖；自建服务端记得配置防火墙、强口令并关闭开发登录。
 - 系统涉及儿童使用数据与家庭配置，部署方需自行承担相应的个人信息保护与合规义务。
 
 ## 开源与当前状态
@@ -197,7 +197,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - 微信虚拟支付尚未用真实 OfferID / AppKey / 道具 ID 完成沙箱联调；`query_order` 字段与退款参数需实测复核。
 - 远程抓拍（MediaProjection + 对象存储）、后台 RBAC 分权、优雅停机与 metrics、`/v1/auth/refresh`、iOS IAP 尚未实现。
 - TV 端尚无 release 签名包，仓库内仅有 debug 构建产物（不入库）；小程序 AppID 仍为游客模式。
-- 三端硬编码了开发者服务器地址；自建部署请用 `-PkidslockServerUrl` / `baseUrl` 覆盖为自己的地址，本项目不提供正式托管服务。
+- 本项目不提供正式托管服务；三端默认指向本机回环地址，部署时需自行启动服务端并覆盖地址配置。
 
 ## 贡献
 
