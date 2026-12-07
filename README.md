@@ -13,6 +13,7 @@
 | 端 | 主要能力 |
 |---|---|
 | **家长端**（微信小程序） | 扫码配对电视、每日时长与休息提醒、临时解锁 / 家长锁定、孩子管理、自定义题与错题本、当日报告、PIN 保护与账号注销 |
+| **家长端**（iOS，自用） | 原生 SwiftUI 自用版，共用同一套服务端数据；无订阅、无支付、不上架 App Store |
 | **电视端**（Android TV） | 全屏锁屏覆盖、答题解锁、无障碍服务防退出、设备管理员防卸载、隐藏家长入口、离线规则、心跳与状态上报 |
 | **服务端**（Go） | 家长 / 设备 / 运营三类 JWT 身份、WebSocket 实时通道、PBKDF2 PIN 校验与锁定、题库与出题、订单与微信虚拟支付回调、审计日志 |
 | **运营后台** | `/admin/` 总览、用户 / 家庭 / 设备 / 题库 / 审计，订单查询、主动查单补发与退款 |
@@ -22,6 +23,7 @@
 ```mermaid
 flowchart LR
   MP["微信小程序<br/>家长端"] -->|HTTPS / WSS| API["Go 服务端<br/>Gin + SQLite"]
+  IOS["iOS SwiftUI<br/>家长端（自用）"] -->|HTTPS| API
   TV["Android TV<br/>锁屏与答题"] -->|REST / WS| API
   API --> ADMIN["运营后台 /admin/<br/>内嵌静态资源"]
   API --> DB[("SQLite WAL")]
@@ -38,9 +40,16 @@ server/              Go 1.26 + Gin + SQLite(WAL)，单二进制，内嵌后台�
   internal/realtime/ WebSocket Hub
   internal/webui/    运营后台静态资源（go:embed）
 tv/                  Android TV：Kotlin + Compose
+  app/               主应用（锁屏、答题、无障碍与设备管理员）
+  guard/             独立守护包，拉活被系统清理器 force-stop 的主应用
+  wake/              零进程唤醒包
+ios/                 家长端 iOS 原生版（SwiftUI + XcodeGen，自用，无第三方依赖）
 miniprogram/         原生微信小程序（无框架、无构建）
 site/                静态说明页 / 备案下载页（无构建）
+assets/              应用图标与图片资源
+tools/               装机脚本、题库导入、e2e 联调与版本登记脚本
 docs/                评审报告与备案材料
+spec.md / tasks.md    TV 端授权零手动化的实施规格与任务记录
 kidlock-solution.html 早期方案文档
 ```
 
@@ -51,6 +60,7 @@ kidlock-solution.html 早期方案文档
 | 服务端 | Go 1.26、Gin 1.12、`modernc.org/sqlite`（纯 Go，无需 CGO）、gorilla/websocket、golang-jwt v5 |
 | TV | Kotlin 2.0.21、AGP 8.7.3、Gradle 8.9、Compose BOM 2024.09.02、OkHttp 4.12、ZXing core、JDK 17、minSdk 24 / compileSdk 34 |
 | 小程序 | 原生 WXML / WXSS / JS，无构建；`tools/` 校验脚本用 Node |
+| iOS 家长端 | SwiftUI、XcodeGen（工程为生成物，需用 Mac + Xcode 15+ 编译） |
 | 静态页 | 纯 HTML / CSS / JS，内置 `qrcode-generator`（MIT）本地生成二维码 |
 
 ## 快速开始
@@ -98,6 +108,8 @@ cd site && python3 -m http.server 8000
 ```
 
 `site/config.js` 集中管理备案号、小程序码、安装包与二维码地址；留空时页面显示占位而不会展示假备案号。替换清单与 Nginx 配置见 `site/README.md`。
+
+iOS 家长端为自用版，须在 Mac 上用 XcodeGen 生成工程后编译，步骤见 `ios/README.md`；TV 端装机、题库导入与 e2e 联调脚本集中在 `tools/`。
 
 ## 服务端配置
 
