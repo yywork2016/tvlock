@@ -2,7 +2,7 @@
 
 > 家长在微信小程序里设定电视的每日可用时长、休息提醒与临时锁定，孩子完成家长自设的互动问答后继续使用；Android TV 端负责锁屏与答题，服务端负责配置同步、指令下发与数据统计。
 
-**状态**：个人开发者独立制作，免费、非经营性。域名 / 小程序 / TV 端备案与认证进行中，付费订阅入口当前关闭。
+**状态**：个人开发者独立制作，现全部开源、免费使用。本项目不再进行域名 / 小程序 / TV 端的备案与认证，付费订阅入口保持关闭。
 
 ```
 仓库：https://github.com/yywork2016/tvlock.git
@@ -45,10 +45,10 @@ tv/                  Android TV：Kotlin + Compose
   wake/              零进程唤醒包
 ios/                 家长端 iOS 原生版（SwiftUI + XcodeGen，自用，无第三方依赖）
 miniprogram/         原生微信小程序（无框架、无构建）
-site/                静态说明页 / 备案下载页（无构建）
+site/                静态说明页 / 安装包与二维码获取页（无构建）
 assets/              应用图标与图片资源
 tools/               装机脚本、题库导入、e2e 联调与版本登记脚本
-docs/                评审报告与备案材料
+docs/                评审报告与历史材料
 spec.md / tasks.md    TV 端授权零手动化的实施规格与任务记录
 kidlock-solution.html 早期方案文档
 ```
@@ -97,7 +97,7 @@ cd tv
 
 1. 微信开发者工具「导入项目」选择 `miniprogram/`，把 `project.config.json` 的 `appid` 换成自己的 AppID（当前 `touristappid` 为游客模式）。
 2. 把 `utils/store.js` 的 `baseUrl` 与 `pages/settings/settings.js` 的兜底地址指向刚启动的服务端。
-3. 本地 HTTP 联调需在开发者工具里关闭域名校验；正式版必须使用 HTTPS + 已备案域名，并在 MP 后台配置 request / socket 合法域名。
+3. 本地 HTTP 联调需在开发者工具里关闭域名校验；本项目以源码形式开源，未发布小程序正式版。若自行发布正式版，微信要求 HTTPS + 已备案域名，并在 MP 后台配置 request / socket 合法域名。
 4. `config.js` 的 `SUBSCRIPTION_ENABLED` 控制订阅入口是否露出，当前为 `false`。
 
 ### 4. 静态说明页
@@ -107,7 +107,7 @@ cd site && python3 -m http.server 8000
 # http://127.0.0.1:8000/
 ```
 
-`site/config.js` 集中管理备案号、小程序码、安装包与二维码地址；留空时页面显示占位而不会展示假备案号。替换清单与 Nginx 配置见 `site/README.md`。
+`site/config.js` 集中管理站点名称、小程序码、安装包与二维码地址；留空时页面显示占位，不会展示虚假信息。替换清单与 Nginx 配置见 `site/README.md`。
 
 iOS 家长端为自用版，须在 Mac 上用 XcodeGen 生成工程后编译，步骤见 `ios/README.md`；TV 端装机、题库导入与 e2e 联调脚本集中在 `tools/`。
 
@@ -177,7 +177,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - 上 HTTPS 时用 Nginx：`/` 走 `site/` 静态页，`/v1/`、`/admin`、`/healthz` 回源到 Go；**WebSocket 需带 `Upgrade` 头**并放宽 `proxy_read_timeout`。示例见 `site/nginx.conf.example`。
 - `handler.go` 里显式 `SetTrustedProxies(nil)`（防止伪造 `X-Forwarded-For` 绕过 IP 限流）。部署在反代之后如需按真实 IP 限流，要显式设置可信代理地址。
 - SQLite 开启 WAL，备份需连 `-wal` / `-shm` 一起处理，或用在线备份 API（`VACUUM INTO` / `backup()`），不要直接 `cp` 单个文件当热备。
-- 小程序正式版要求 HTTPS + 已备案域名 + request/socket 合法域名；`wss` 与 `https` 要一起配。
+- 若自行发布小程序正式版，微信要求 HTTPS + 已备案域名 + request/socket 合法域名；`wss` 与 `https` 要一起配。
 
 ## 安全须知
 
@@ -187,19 +187,20 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - **仓库中含开发者服务器地址**（`tv/app/build.gradle.kts`、`miniprogram/utils/store.js`、`miniprogram/pages/settings/settings.js`）。开源后该地址是公开信息：自建时请务必用 `-PkidslockServerUrl` / `baseUrl` 覆盖，并给自己的服务器配置防火墙、强口令与关闭开发登录。
 - 系统涉及儿童使用数据与家庭配置，部署方需自行承担相应的个人信息保护与合规义务。
 
-## 合规与当前状态
+## 开源与当前状态
 
-- 个人主体、免费、非经营性；三套备案相互独立：域名 `tvlock.cn`（腾讯云 ICP）、微信小程序（MP 后台）、TV 端 APK（App 备案）。详见 `docs/备案材料.md`。
-- 各端名称统一为「家庭电视管控助手」；网站服务名称另按个人备案规则拟定。
+- 本项目采用 MIT 许可证，**全部源码与文档开源、免费使用**，不开展域名 / 小程序 / TV 端备案与认证，也不提供付费订阅或经营性服务。
+- 各端名称统一为「家庭电视管控助手」。
 - 订阅面板由 `miniprogram/config.js` 的 `SUBSCRIPTION_ENABLED=false` 隐藏；微信虚拟支付未开通，服务端未配置支付参数时相关接口返回 501。
-- `site/` 是备案说明页与安装包 / 小程序码获取页。
+- `site/` 是静态说明页与安装包 / 小程序码获取页。
+- `docs/备案材料.md` 等内容为早期方案的历史记录，仅作存档，不代表当前计划。
 
 ## 已知限制与后续方向
 
 - 微信虚拟支付尚未用真实 OfferID / AppKey / 道具 ID 完成沙箱联调；`query_order` 字段与退款参数需实测复核。
 - 远程抓拍（MediaProjection + 对象存储）、后台 RBAC 分权、优雅停机与 metrics、`/v1/auth/refresh`、iOS IAP 尚未实现。
 - TV 端尚无 release 签名包，仓库内仅有 debug 构建产物（不入库）；小程序 AppID 仍为游客模式。
-- 备案通过后需把三端硬编码的服务器地址切换到 `https://tvlock.cn`。
+- 三端硬编码了开发者服务器地址；自建部署请用 `-PkidslockServerUrl` / `baseUrl` 覆盖为自己的地址，本项目不提供正式托管服务。
 
 更完整的评审结论见 `docs/review-2026-11-05.md`。
 

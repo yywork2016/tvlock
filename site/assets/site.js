@@ -98,29 +98,27 @@
   }
   fill('apk-meta', '版本 ' + (apk.version || '—') + ' · 大小 ' + (apk.size || '待发布') + ' · SHA256 ' + (apk.sha256 || '待填写'));
 
-  // 正式发布后自动隐藏「备案准备中」提示，不必手工删 HTML
+  // 安装包发布后自动隐藏占位提示，不必手工删 HTML
   if (apk.ready) {
     var pre = document.querySelectorAll('[data-prelaunch]');
     for (var j = 0; j < pre.length; j++) pre[j].hidden = true;
   }
 
-  // ---- 页脚备案信息 ----
+  // ---- 页脚备案信息：本项目不开展备案，未填写时整行隐藏 ----
   var icpLink = document.querySelector('[data-icp-link]');
   if (icpLink) {
     if (cfg.icp) {
       fill('icp', cfg.icp);
-    } else {
-      icpLink.removeAttribute('href');
-      fill('icp', '备案号办理中');
+    } else if (icpLink.parentNode) {
+      icpLink.parentNode.hidden = true;
     }
   }
   var policeLink = document.querySelector('[data-police-link]');
   if (policeLink) {
     if (cfg.police) {
       fill('police', cfg.police);
-    } else {
-      policeLink.removeAttribute('href');
-      fill('police', '公安联网备案办理中');
+    } else if (policeLink.parentNode) {
+      policeLink.parentNode.hidden = true;
     }
   }
   var contactLink = document.querySelector('[data-contact-link]');
