@@ -197,6 +197,6 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 
 ## 许可证
 
-**当前仓库未附带 `LICENSE` 文件**。在补充之前，请默认「保留所有权利」，不要假定可以自由复制、修改、分发或商用；维护者应尽快选定许可证（如 MIT / Apache-2.0 / GPL-3.0）。
+本仓库采用 **MIT 许可证**，`LICENSE` 文件已提交至仓库根目录（提交后随源码一同公开）。你可以自由使用、复制、修改、合并、发布、分发、再授权乃至商用，只需在副本或实质性部分中保留版权声明与许可声明；软件按「原样」提供，不作任何担保。完整条款见 [`LICENSE`](LICENSE)。
 
 第三方组件：`site/assets/qrcode.js` 为 qrcode-generator（MIT，Kazuhiko Arase）；其余依赖及版本见 `server/go.mod`、`tv/app/build.gradle.kts`。
