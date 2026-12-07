@@ -48,9 +48,7 @@ miniprogram/         原生微信小程序（无框架、无构建）
 site/                静态说明页 / 安装包与二维码获取页（无构建）
 assets/              应用图标与图片资源
 tools/               装机脚本、题库导入、e2e 联调与版本登记脚本
-docs/                评审报告与历史材料
-spec.md / tasks.md    TV 端授权零手动化的实施规格与任务记录
-kidlock-solution.html 早期方案文档
+docs/                技术实证记录与题库数据
 ```
 
 ## 技术栈
@@ -193,7 +191,6 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - 各端名称统一为「家庭电视管控助手」。
 - 订阅面板由 `miniprogram/config.js` 的 `SUBSCRIPTION_ENABLED=false` 隐藏；微信虚拟支付未开通，服务端未配置支付参数时相关接口返回 501。
 - `site/` 是静态说明页与安装包 / 小程序码获取页。
-- `docs/备案材料.md` 等内容为早期方案的历史记录，仅作存档，不代表当前计划。
 
 ## 已知限制与后续方向
 
@@ -201,8 +198,6 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o kid
 - 远程抓拍（MediaProjection + 对象存储）、后台 RBAC 分权、优雅停机与 metrics、`/v1/auth/refresh`、iOS IAP 尚未实现。
 - TV 端尚无 release 签名包，仓库内仅有 debug 构建产物（不入库）；小程序 AppID 仍为游客模式。
 - 三端硬编码了开发者服务器地址；自建部署请用 `-PkidslockServerUrl` / `baseUrl` 覆盖为自己的地址，本项目不提供正式托管服务。
-
-更完整的评审结论见 `docs/review-2026-11-05.md`。
 
 ## 贡献
 
